@@ -167,6 +167,18 @@ export async function PATCH(
 
   // Position and prize allocation on approval
   if (status === SUBMISSION_STATUS.Approved && bounty && adminId && finalAmountLovelace && finalAmountLovelace > 0) {
+    // The allocation RPCs accept only in_review bounties, so move an Open bounty first
+    if (bounty.status === BOUNTY_STATUS.Open) {
+      await supabaseAdmin
+        .from("bounties")
+        .update({
+          status: BOUNTY_STATUS.InReview,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", bounty.id)
+        .eq("status", BOUNTY_STATUS.Open);
+    }
+
     // Check if allocation already exists for this submission
     const { data: existingAlloc } = await supabaseAdmin
       .from("bounty_payout_allocations")
@@ -234,18 +246,6 @@ export async function PATCH(
         { error: allocationResult.error || "Failed to allocate prize for approved submission", allocation: allocationResult },
         { status: 409 },
       );
-    }
-
-    // Transition bounty from Open to InReview only after allocation succeeds
-    if (bounty.status === BOUNTY_STATUS.Open) {
-      await supabaseAdmin
-        .from("bounties")
-        .update({
-          status: BOUNTY_STATUS.InReview,
-          updated_at: new Date().toISOString(),
-        })
-        .eq("id", bounty.id)
-        .eq("status", BOUNTY_STATUS.Open);
     }
   }
 

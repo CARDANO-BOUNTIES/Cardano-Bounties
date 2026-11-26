@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useAppWallet } from "@/components/wallet/WalletProvider";
 import { useToast } from "@/components/toast/ToastProvider";
 import { authFetch } from "@/lib/api";
@@ -28,7 +28,10 @@ export function useDashboardData() {
 
   const requestGenRef = useRef(0);
   const sessionRef = useRef({ isAuthenticated, stakeAddress, dashboardRole });
-  sessionRef.current = { isAuthenticated, stakeAddress, dashboardRole };
+
+  useLayoutEffect(() => {
+    sessionRef.current = { isAuthenticated, stakeAddress, dashboardRole };
+  }, [isAuthenticated, stakeAddress, dashboardRole]);
 
   const loadDashboard = useCallback(async () => {
     const expectedStake = stakeAddress;

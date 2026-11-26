@@ -122,6 +122,36 @@ export async function verifyOnChainPayment({
   return { ok: true, confirmations, receivedLovelace };
 }
 
+export async function resolvePaymentAddressForStake(
+  stakeAddress: string,
+): Promise<{ ok: true; paymentAddress: string } | { ok: false; error: string; status: number }> {
+  const result = await blockfrostGet<Array<{ address: string }>>(
+    `/accounts/${encodeURIComponent(stakeAddress)}/addresses`,
+  );
+
+  if (!result.ok) {
+    if (result.status === 425) {
+      return {
+        ok: false,
+        error: "Contributor stake address has no on-chain payment address yet.",
+        status: 404,
+      };
+    }
+    return result;
+  }
+
+  const firstAddress = result.data?.[0]?.address;
+  if (!firstAddress) {
+    return {
+      ok: false,
+      error: "No payment address found for contributor stake address.",
+      status: 404,
+    };
+  }
+
+  return { ok: true, paymentAddress: firstAddress };
+}
+
 export async function verifyEscrowPayment({
   txHash,
   escrowAddress,

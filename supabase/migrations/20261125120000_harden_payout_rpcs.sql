@@ -153,12 +153,15 @@ $$;
 -- ============================================================
 -- RPC: record_allocation_payment
 -- ============================================================
+DROP FUNCTION IF EXISTS public.record_allocation_payment(uuid, text, uuid, text, text);
+
 CREATE OR REPLACE FUNCTION public.record_allocation_payment(
-  p_allocation_id          uuid,
-  p_tx_hash                text,
-  p_admin_id               uuid,
-  p_payout_address         text DEFAULT NULL,
-  p_payout_address_source  text DEFAULT NULL
+  p_allocation_id            uuid,
+  p_tx_hash                  text,
+  p_admin_id                 uuid,
+  p_payout_address           text DEFAULT NULL,
+  p_payout_address_source    text DEFAULT NULL,
+  p_expected_amount_lovelace bigint DEFAULT NULL
 )
 RETURNS jsonb
 LANGUAGE plpgsql
@@ -166,14 +169,15 @@ SECURITY DEFINER
 SET search_path = public, pg_temp
 AS $$
 DECLARE
-  v_allocation    record;
-  v_bounty_id     uuid;
-  v_bounty_status text;
-  v_finalized     boolean;
-  v_pending_count integer;
-  v_new_status    text;
-  v_is_admin      boolean;
-  v_tx_hash       text;
+  v_allocation      record;
+  v_bounty_id       uuid;
+  v_bounty_status   text;
+  v_finalized       boolean;
+  v_pending_count   integer;
+  v_new_status      text;
+  v_is_admin        boolean;
+  v_tx_hash         text;
+  v_constraint_name text;
 BEGIN
   IF p_tx_hash IS NULL OR btrim(p_tx_hash) !~* '^[0-9a-f]{64}$' THEN
     RETURN jsonb_build_object('ok', false, 'error', 'transaction_hash must be a 64 character hex transaction id');
@@ -234,6 +238,12 @@ BEGIN
     RETURN jsonb_build_object('ok', false, 'error', 'Only unpaid allocations can be confirmed');
   END IF;
 
+  -- Reject if allocation amount changed since on-chain verification
+  IF p_expected_amount_lovelace IS NOT NULL
+     AND v_allocation.amount_lovelace <> p_expected_amount_lovelace THEN
+    RETURN jsonb_build_object('ok', false, 'error', 'Allocation amount changed after on-chain verification');
+  END IF;
+
   -- Require matching hash when confirming an in-flight processing allocation
   IF v_allocation.status = 'processing'
      AND v_allocation.transaction_hash IS NOT NULL
@@ -258,18 +268,27 @@ BEGIN
     );
   END IF;
 
-  UPDATE public.bounty_payout_allocations
-  SET status                = 'paid',
-      transaction_hash      = v_tx_hash,
-      paid_by               = p_admin_id,
-      paid_at               = now(),
-      payout_address        = COALESCE(NULLIF(p_payout_address, ''), payout_address),
-      payout_address_source = COALESCE(NULLIF(p_payout_address_source, ''), payout_address_source),
-      payout_submitted_at   = COALESCE(payout_submitted_at, now()),
-      payout_confirmed_at   = now(),
-      payout_error          = NULL,
-      updated_at            = now()
-  WHERE id = p_allocation_id;
+  BEGIN
+    UPDATE public.bounty_payout_allocations
+    SET status                = 'paid',
+        transaction_hash      = v_tx_hash,
+        paid_by               = p_admin_id,
+        paid_at               = now(),
+        payout_address        = COALESCE(NULLIF(p_payout_address, ''), payout_address),
+        payout_address_source = COALESCE(NULLIF(p_payout_address_source, ''), payout_address_source),
+        payout_submitted_at   = COALESCE(payout_submitted_at, now()),
+        payout_confirmed_at   = now(),
+        payout_error          = NULL,
+        updated_at            = now()
+    WHERE id = p_allocation_id;
+  EXCEPTION
+    WHEN unique_violation THEN
+      GET STACKED DIAGNOSTICS v_constraint_name = CONSTRAINT_NAME;
+      IF v_constraint_name = 'idx_allocations_unique_tx_hash' THEN
+        RETURN jsonb_build_object('ok', false, 'error', 'Transaction hash has already been used for another allocation');
+      END IF;
+      RAISE;
+  END;
 
   UPDATE public.submissions
   SET status           = 'paid',
@@ -304,6 +323,7 @@ $$;
 
 -- Restrict execution to trusted backend service role only
 REVOKE ALL ON FUNCTION public.submit_allocation_payment(uuid, text, uuid, text, text) FROM PUBLIC, anon, authenticated;
-REVOKE ALL ON FUNCTION public.record_allocation_payment(uuid, text, uuid, text, text) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.record_allocation_payment(uuid, text, uuid, text, text, bigint) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.record_allocation_payment(uuid, text, uuid) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.submit_allocation_payment(uuid, text, uuid, text, text) TO service_role;
-GRANT EXECUTE ON FUNCTION public.record_allocation_payment(uuid, text, uuid, text, text) TO service_role;
+GRANT EXECUTE ON FUNCTION public.record_allocation_payment(uuid, text, uuid, text, text, bigint) TO service_role;

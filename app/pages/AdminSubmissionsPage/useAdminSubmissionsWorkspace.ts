@@ -55,7 +55,7 @@ export function useAdminSubmissionsWorkspace() {
   }, [loadDashboard]);
 
   const items = useMemo(() => {
-    let list = (data?.queues as { all_submissions?: typeof data.queues.pending_submissions } | undefined)?.all_submissions
+    let list = (data?.queues as { all_submissions?: DashboardResponse["queues"]["pending_submissions"] } | undefined)?.all_submissions
       || data?.queues.pending_submissions
       || [];
 

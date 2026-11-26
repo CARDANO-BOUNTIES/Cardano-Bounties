@@ -41,7 +41,8 @@ function getServerTheme(): Theme {
 function subscribeToThemeChange(onStoreChange: () => void) {
   applyTheme(getStoredTheme());
 
-  function handleStorageChange() {
+  function handleStorageChange(event: StorageEvent) {
+    if (event.key !== THEME_STORAGE_KEY && event.key !== null) return;
     hasStorageWriteFailure = false;
     applyTheme(getStoredTheme());
     onStoreChange();

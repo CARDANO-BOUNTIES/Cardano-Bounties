@@ -105,7 +105,7 @@ export function PostBountyFormFields({
               <button
                 type="button"
                 disabled={isSubmitting}
-                onClick={dismissPendingEscrow}
+                onClick={() => dismissPendingEscrow()}
               >
                 Dismiss
               </button>

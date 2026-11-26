@@ -64,7 +64,7 @@ export function useBountyDetails(bountyId: string) {
     [bounty?.bounty_instructions],
   );
   const submissions = bounty?.submissions || [];
-  const [, setUtcDayTick] = useState(0);
+  const [utcDayTick, setUtcDayTick] = useState(0);
 
   useEffect(() => {
     if (!bounty?.deadline || isPastDeadline(bounty.deadline)) return;
@@ -82,7 +82,7 @@ export function useBountyDetails(bountyId: string) {
     }, delayMs);
 
     return () => window.clearTimeout(timer);
-  }, [bounty?.deadline]);
+  }, [bounty?.deadline, utcDayTick]);
 
   const isDeadlineExpired = isPastDeadline(bounty?.deadline);
   const acceptsContributions = isAcceptingContributions(bounty?.status) && !isDeadlineExpired;

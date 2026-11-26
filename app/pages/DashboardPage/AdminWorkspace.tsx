@@ -17,6 +17,18 @@ import {
 } from "./helpers";
 import styles from "../DashboardPage.module.css";
 
+function formatUtcDate(value: string | null | undefined): string {
+  if (!value) return "Not set";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "Not set";
+  return new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(date);
+}
+
 export function AdminWorkspace({
   actionId,
   activeTab,
@@ -271,7 +283,7 @@ function ApprovalDetail({
 
       <section className={styles.detailGrid}>
         <div><span>Reward</span><strong>{formatAda(bounty.reward_amount)}</strong></div>
-        <div><span>Deadline</span><strong>{formatDate(bounty.deadline)}</strong></div>
+        <div><span>Deadline</span><strong>{formatUtcDate(bounty.deadline)}</strong></div>
         <div><span>Escrow</span><strong>{getFundingState(bounty)}</strong></div>
         <div><span>Poster</span><strong>{shortId(bounty.poster?.stake_address || bounty.created_by)}</strong></div>
       </section>
@@ -449,7 +461,7 @@ function AllBountyDetail({
       <section className={styles.detailGrid}>
         <div><span>Poster</span><strong>{shortId(bounty.poster?.stake_address || bounty.created_by)}</strong></div>
         <div><span>Posted</span><strong>{formatDate(bounty.created_at)}</strong></div>
-        <div><span>Deadline</span><strong>{formatDate(bounty.deadline)}</strong></div>
+        <div><span>Deadline</span><strong>{formatUtcDate(bounty.deadline)}</strong></div>
         <div><span>Escrow tx</span><strong>{shortId(bounty.escrow_tx_hash)}</strong></div>
       </section>
       <section className={styles.detailSection}>

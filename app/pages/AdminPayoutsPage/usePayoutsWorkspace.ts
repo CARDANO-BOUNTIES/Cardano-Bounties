@@ -130,35 +130,35 @@ export function usePayoutsWorkspace() {
       expandAttemptRef.current[bounty.id] = attempt;
       next.add(bounty.id);
       setExpandedBountyIds(next);
-      // Load allocations if not yet loaded
-      if (!bounty.allocations) {
-        try {
-          const allocs = await loadAllocations(bounty.id);
-          if (expandAttemptRef.current[bounty.id] !== attempt) return;
-          setRefreshErrorBountyId((prev) => (prev === bounty.id ? null : prev));
-          setData((prev) => {
-            if (!prev) return prev;
-            const updateBountyList = (list: Bounty[] | undefined) => (list ?? []).map((b) =>
-              b.id === bounty.id ? { ...b, allocations: allocs } : b,
-            );
-            return {
-              ...prev,
-              queues: {
-                ...prev.queues,
-                bounties: updateBountyList(prev.queues.bounties),
-                in_review_bounties: updateBountyList(prev.queues.in_review_bounties),
-              },
-            };
-          });
-        } catch (err) {
-          if (expandAttemptRef.current[bounty.id] !== attempt) return;
+      // Reload allocations on expand so collapsed/re-expanded rows stay fresh
+      try {
+        const allocs = await loadAllocations(bounty.id);
+        if (expandAttemptRef.current[bounty.id] !== attempt) return;
+        setRefreshErrorBountyId((prev) => (prev === bounty.id ? null : prev));
+        setData((prev) => {
+          if (!prev) return prev;
+          const updateBountyList = (list: Bounty[] | undefined) => (list ?? []).map((b) =>
+            b.id === bounty.id ? { ...b, allocations: allocs } : b,
+          );
+          return {
+            ...prev,
+            queues: {
+              ...prev.queues,
+              bounties: updateBountyList(prev.queues.bounties),
+              in_review_bounties: updateBountyList(prev.queues.in_review_bounties),
+            },
+          };
+        });
+      } catch (err) {
+        if (expandAttemptRef.current[bounty.id] !== attempt) return;
+        if (!bounty.allocations) {
           setExpandedBountyIds((prev) => {
             const reverted = new Set(prev);
             reverted.delete(bounty.id);
             return reverted;
           });
-          toast.error("Load failed", err instanceof Error ? err.message : "Unable to load allocations.");
         }
+        toast.error("Load failed", err instanceof Error ? err.message : "Unable to load allocations.");
       }
     },
     [expandedBountyIds, loadAllocations, toast],
@@ -599,6 +599,22 @@ export function usePayoutsWorkspace() {
     });
   };
 
+  const clearReservedAttempt = () => {
+    if (!selectedAlloc) return;
+    const existingAttempt = payoutAttempts[selectedAlloc.id];
+    if (!existingAttempt || existingAttempt.status !== "reserved" || existingAttempt.txHash) {
+      return;
+    }
+    const confirmed =
+      typeof window === "undefined" ||
+      window.confirm(
+        "Confirm that the wallet operation has stopped and no payout transaction was submitted before clearing this reservation.",
+      );
+    if (!confirmed) return;
+    clearPayoutAttempt(selectedAlloc.id);
+    toast.info("Reservation cleared", "You can now start a new payout attempt.");
+  };
+
   const recordManualPayout = async () => {
     if (!selectedAlloc) return;
     if (!txHash.trim()) {
@@ -757,7 +773,13 @@ export function usePayoutsWorkspace() {
     resolveError,
     isSubmitting,
     isExecutingOnChain,
-    hasUnrecordedOnChainHash: Boolean(selectedAlloc && payoutAttempts[selectedAlloc.id]),
+    hasUnrecordedOnChainHash: Boolean(selectedAlloc && payoutAttempts[selectedAlloc.id]?.txHash),
+    hasReservedAttempt: Boolean(
+      selectedAlloc &&
+        payoutAttempts[selectedAlloc.id]?.status === "reserved" &&
+        !payoutAttempts[selectedAlloc.id]?.txHash,
+    ),
+    clearReservedAttempt,
     refreshErrorBountyId,
     retryRefreshAllocations: refreshBountyAllocationsOnly,
     openReleaseModal,
