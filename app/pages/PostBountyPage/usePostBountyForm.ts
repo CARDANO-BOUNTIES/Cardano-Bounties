@@ -478,11 +478,23 @@ export function usePostBountyForm() {
   }
 
   function dismissPendingEscrow(bountyId?: string) {
-    const targetId = bountyId ?? pendingEscrow?.bountyId;
-    if (!targetId) return;
-    setPendingEscrows((prev) => prev.filter((r) => r.bountyId !== targetId));
+    const targetRecord =
+      (bountyId ? pendingEscrows.find((r) => r.bountyId === bountyId) : pendingEscrow) ?? null;
+    if (!targetRecord) return;
+
+    const confirmed =
+      typeof window === "undefined" ||
+      window.confirm(
+        `Warning: Your escrow transaction has not been recorded on the server yet.\n\n` +
+          `Bounty ID: ${targetRecord.bountyId}\n` +
+          `Tx Hash: ${targetRecord.txHash}\n\n` +
+          `Save this transaction hash or verify it from your Dashboard before dismissing. Dismissing removes the local recovery prompt.`,
+      );
+    if (!confirmed) return;
+
+    setPendingEscrows((prev) => prev.filter((r) => r.bountyId !== targetRecord.bountyId));
     writePendingEscrowsToStorage(
-      readPendingEscrowsFromStorage().filter((r) => r.bountyId !== targetId),
+      readPendingEscrowsFromStorage().filter((r) => r.bountyId !== targetRecord.bountyId),
     );
     setSubmitError("");
   }

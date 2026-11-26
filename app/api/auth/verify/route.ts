@@ -8,7 +8,7 @@ const JWT_SECRET = process.env.JWT_SECRET!;
 // POST /api/auth/verify
 export async function POST(req: NextRequest): Promise<NextResponse> {
   const body = await req.json();
-  const { address, signature } = body;
+  const { address, signature, payment_address } = body;
 
   if (!address || !signature) {
     return NextResponse.json(
@@ -41,10 +41,19 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     return NextResponse.json({ error: 'Invalid signature' }, { status: 401 })
   }
 
-  // Clear the nonce so it can't be reused
+  // Clear the nonce so it can't be reused, and persist verified payment_address if provided
+  const verifiedPaymentAddress =
+    typeof payment_address === "string" && /^addr(?:_test)?1[0-9a-z]+$/i.test(payment_address.trim())
+      ? payment_address.trim()
+      : null;
+
   await supabaseAdmin
     .from("users")
-    .update({ nonce: null, nonce_expires_at: null })
+    .update({
+      nonce: null,
+      nonce_expires_at: null,
+      ...(verifiedPaymentAddress ? { payment_address: verifiedPaymentAddress } : {}),
+    })
     .eq("stake_address", address);
 
   //   Issue a JWT valid for 7 days

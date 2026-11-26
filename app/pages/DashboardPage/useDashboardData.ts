@@ -30,7 +30,19 @@ export function useDashboardData() {
   const sessionRef = useRef({ isAuthenticated, stakeAddress, dashboardRole });
 
   useLayoutEffect(() => {
+    const prev = sessionRef.current;
+    const sessionChanged =
+      prev.isAuthenticated !== isAuthenticated ||
+      prev.stakeAddress !== stakeAddress ||
+      prev.dashboardRole !== dashboardRole;
+
     sessionRef.current = { isAuthenticated, stakeAddress, dashboardRole };
+
+    if (sessionChanged) {
+      requestGenRef.current += 1;
+      setData(null);
+      setError("");
+    }
   }, [isAuthenticated, stakeAddress, dashboardRole]);
 
   const loadDashboard = useCallback(async () => {

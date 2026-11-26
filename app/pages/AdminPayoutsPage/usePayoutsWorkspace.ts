@@ -15,6 +15,7 @@ import type {
   DashboardResponse,
 } from "./types";
 import { rewardToLovelace } from "./types";
+import { mergeLoadedAllocations } from "./payoutState";
 
 type PayoutAttemptRecord = {
   status: "reserved" | "submitted";
@@ -138,7 +139,9 @@ export function usePayoutsWorkspace() {
         setData((prev) => {
           if (!prev) return prev;
           const updateBountyList = (list: Bounty[] | undefined) => (list ?? []).map((b) =>
-            b.id === bounty.id ? { ...b, allocations: allocs } : b,
+            b.id === bounty.id
+              ? { ...b, allocations: mergeLoadedAllocations(b.allocations, allocs) }
+              : b,
           );
           return {
             ...prev,
@@ -505,12 +508,17 @@ export function usePayoutsWorkspace() {
   const openReleaseModal = (alloc: Allocation, bounty: Bounty) => {
     const requestToken = ++resolveTokenRef.current;
     const existingAttempt = payoutAttempts[alloc.id];
+    const initialAddress = alloc.payout_address || existingAttempt?.payoutAddress || null;
     setSelectedAlloc(alloc);
     setSelectedBounty(bounty);
     setTxHash(existingAttempt?.txHash ?? "");
-    setResolvedAddress(existingAttempt?.payoutAddress ?? null);
-    setResolvedSource(null);
+    setResolvedAddress(initialAddress);
+    setResolvedSource(alloc.payout_address ? "reserved" : null);
     setResolveError(null);
+
+    if (alloc.payout_address) {
+      return;
+    }
     
     const stake = alloc.users?.stake_address;
     if (stake) {
@@ -563,10 +571,13 @@ export function usePayoutsWorkspace() {
       const updateBountyList = (list: Bounty[] | undefined) =>
         (list ?? []).map((b) => {
           if (!b.allocations) return b;
+          const hasAlloc = b.allocations.some((a) => a.id === allocId);
+          if (hasAlloc) {
+            expandAttemptRef.current[b.id] = (expandAttemptRef.current[b.id] ?? 0) + 1;
+          }
           const updatedAllocs = b.allocations.map((a) =>
             a.id === allocId ? { ...a, status: "paid" as AllocationStatus, transaction_hash: hash } : a,
           );
-          const hasAlloc = b.allocations.some(a => a.id === allocId);
           const bountyStatus = (hasAlloc && newBountyStatus) ? newBountyStatus : b.status;
           return { ...b, allocations: updatedAllocs, status: bountyStatus };
         });
@@ -671,27 +682,45 @@ export function usePayoutsWorkspace() {
       toast.error("Data missing", "Bounty escrow transaction hash is missing.");
       return;
     }
-    // Reserve allocation durably before invoking wallet transaction
-    savePayoutAttempt(selectedAlloc.id, {
-      status: "reserved",
-      payoutAddress: recipientAddress,
-    });
+
     setIsExecutingOnChain(true);
     let txSubmitted = false;
     try {
+      // Reserve and lock the recipient address on the server before broadcasting
+      const reserveRes = await authFetch("/api/admin/reserve-payout", {
+        method: "POST",
+        body: JSON.stringify({ allocation_id: selectedAlloc.id }),
+      });
+      const reservePayload = (await reserveRes.json().catch(() => ({}))) as {
+        payout_address?: string;
+        error?: string;
+      };
+      if (!reserveRes.ok || !reservePayload.payout_address) {
+        throw new Error(reservePayload.error || "Unable to reserve contributor payout address.");
+      }
+
+      const authoritativeAddress = reservePayload.payout_address;
+      setResolvedAddress(authoritativeAddress);
+
+      // Reserve allocation durably in browser storage before invoking wallet transaction
+      savePayoutAttempt(selectedAlloc.id, {
+        status: "reserved",
+        payoutAddress: authoritativeAddress,
+      });
+
       toast.info("Building transaction", "Preparing payout transaction...");
       // Payouts are intentionally funded from the connected admin payout wallet
       // (the poster-to-escrow UTxO is not consumed here).
       const newTxHash = await releaseBountyPayout({
         wallet,
-        recipientAddress,
+        recipientAddress: authoritativeAddress,
         lovelace: Number(selectedAlloc.amount_lovelace),
       });
       txSubmitted = true;
       savePayoutAttempt(selectedAlloc.id, {
         status: "submitted",
         txHash: newTxHash,
-        payoutAddress: recipientAddress,
+        payoutAddress: authoritativeAddress,
       });
       setTxHash(newTxHash);
       toast.success("Transaction submitted", `Tx: ${shortId(newTxHash)}`);
@@ -702,7 +731,6 @@ export function usePayoutsWorkspace() {
           body: JSON.stringify({
             allocation_id: selectedAlloc.id,
             transaction_hash: newTxHash,
-            payout_address: recipientAddress,
           }),
         });
         const payload = await res.json().catch(() => ({}));

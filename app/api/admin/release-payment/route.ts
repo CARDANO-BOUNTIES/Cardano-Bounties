@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase";
 import { createNotification } from "@/lib/notifications";
 import { LOVELACE_PER_ADA } from "@/lib/bountyContract";
-import { verifyOnChainPayment, resolvePaymentAddressForStake } from "@/lib/blockfrost";
+import { verifyOnChainPayment } from "@/lib/blockfrost";
 
 const TX_HASH_PATTERN = /^[0-9a-f]{64}$/i;
 
@@ -55,12 +55,13 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     return NextResponse.json({ error: "Allocation not found" }, { status: 404 });
   }
 
-  // Resolve payout address strictly from the allocation or its contributor's user record
+  // Prefer the payout address reserved on the allocation before broadcast;
+  // only fall back to the contributor's verified payment_address if none was reserved.
   let targetPayoutAddress = allocation.payout_address || "";
   if (!targetPayoutAddress) {
     const { data: contributor, error: contributorError } = await supabaseAdmin
       .from("users")
-      .select("payment_address, stake_address")
+      .select("payment_address")
       .eq("id", allocation.contributor_id)
       .maybeSingle();
 
@@ -70,22 +71,12 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
 
     if (contributor?.payment_address) {
       targetPayoutAddress = contributor.payment_address;
-    } else if (contributor?.stake_address) {
-      const resolved = await resolvePaymentAddressForStake(contributor.stake_address);
-      if (!resolved.ok) {
-        return NextResponse.json({ error: resolved.error }, { status: resolved.status });
-      }
-      targetPayoutAddress = resolved.paymentAddress;
-      await supabaseAdmin
-        .from("users")
-        .update({ payment_address: targetPayoutAddress })
-        .eq("id", allocation.contributor_id);
     }
   }
 
   if (!targetPayoutAddress) {
     return NextResponse.json(
-      { error: "Contributor has no verified payment or stake address for payout" },
+      { error: "Contributor has no verified payment address. Ask them to sign in before releasing payout." },
       { status: 400 },
     );
   }
