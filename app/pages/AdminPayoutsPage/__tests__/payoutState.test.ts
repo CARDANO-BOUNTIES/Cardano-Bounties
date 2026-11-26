@@ -47,3 +47,4 @@ describe("mergeLoadedAllocations", () => {
     expect(merged[0].transaction_hash).toBe("b".repeat(64));
   });
 });
+
