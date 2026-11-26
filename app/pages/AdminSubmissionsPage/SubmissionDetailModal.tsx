@@ -286,11 +286,14 @@ export function SubmissionDetailModal({
                     const isDisabled = !slot.isAvailable && !isSelected;
 
                     return (
-                      <div
+                      <button
                         key={slot.rank}
+                        type="button"
                         className={styles.positionCard}
                         data-selected={isSelected}
                         data-disabled={isDisabled}
+                        disabled={isDisabled}
+                        aria-pressed={isSelected}
                         onClick={() => {
                           if (slot.isAvailable || isSelected) {
                             setSelectedRank(slot.rank);
@@ -313,7 +316,7 @@ export function SubmissionDetailModal({
                         <div className={styles.positionCardAmount}>
                           {slot.amount_ada.toLocaleString(undefined, { maximumFractionDigits: 6 })} ADA
                         </div>
-                      </div>
+                      </button>
                     );
                   })}
                 </div>
@@ -363,7 +366,7 @@ export function SubmissionDetailModal({
                 style={{ background: "rgba(22, 163, 74, 0.08)", color: "var(--status-success-text)" }}
               >
                 {getRankMedal(thisSubmissionAlloc.rank)} {getRankPlacementLabel(thisSubmissionAlloc.rank)} (
-                {formatAda(thisSubmissionAlloc.amount_lovelace)}) · Approved for payout
+                {formatLovelaceAsAda(thisSubmissionAlloc.amount_lovelace)}) · Approved for payout
               </div>
             ) : (
               <div className={styles.resolutionState}>
@@ -384,7 +387,7 @@ export function SubmissionDetailModal({
               <button
                 type="button"
                 className={styles.approveBtn}
-                disabled={isSubmitting}
+                disabled={isSubmitting || isLoadingAllocations}
                 onClick={() => void onRunAction("approved", selectedRank, activeSlot?.amount_lovelace)}
               >
                 {isSubmitting ? (

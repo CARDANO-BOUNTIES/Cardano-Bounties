@@ -15,11 +15,21 @@ type ThemeContextValue = {
 
 const ThemeContext = createContext<ThemeContextValue | null>(null);
 
+let inMemoryTheme: Theme = "light";
+
 function getStoredTheme(): Theme {
   if (typeof window === "undefined") return "light";
 
-  const stored = window.localStorage.getItem(THEME_STORAGE_KEY);
-  return stored === "dark" ? "dark" : "light";
+  try {
+    const stored = window.localStorage.getItem(THEME_STORAGE_KEY);
+    if (stored === "dark" || stored === "light") {
+      inMemoryTheme = stored;
+      return stored;
+    }
+    return inMemoryTheme;
+  } catch {
+    return inMemoryTheme;
+  }
 }
 
 function getServerTheme(): Theme {
@@ -27,6 +37,8 @@ function getServerTheme(): Theme {
 }
 
 function subscribeToThemeChange(onStoreChange: () => void) {
+  applyTheme(getStoredTheme());
+
   function handleThemeChange() {
     applyTheme(getStoredTheme());
     onStoreChange();
@@ -51,7 +63,12 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
 
   const value = useMemo<ThemeContextValue>(() => {
     function setTheme(nextTheme: Theme) {
-      window.localStorage.setItem(THEME_STORAGE_KEY, nextTheme);
+      inMemoryTheme = nextTheme;
+      try {
+        window.localStorage.setItem(THEME_STORAGE_KEY, nextTheme);
+      } catch {
+        // Ignore storage quota or security errors; keep in-memory state updated
+      }
       applyTheme(nextTheme);
       window.dispatchEvent(new Event(THEME_CHANGE_EVENT));
     }

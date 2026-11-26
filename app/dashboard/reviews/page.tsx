@@ -183,32 +183,6 @@ export default function ReviewsPage() {
     }
   };
 
-  if (!isAuthenticated) {
-    return (
-      <div className={styles.container}>
-        <div className={styles.tableWrap} style={{ marginTop: '20px' }}>
-          <table className={styles.table}>
-            <tbody>
-              <tr>
-                <td>
-                  <div className={styles.emptyState}>
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                      <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
-                      <path d="M7 11V7a5 5 0 0 1 10 0v4" />
-                    </svg>
-                    <h3>Authentication required</h3>
-                    <p>Reviewing submissions requires an authenticated wallet session.</p>
-                    <button type="button" className={styles.clearFilterBtn} onClick={() => void reauthenticate()}>Sign verification</button>
-                  </div>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-    );
-  }
-
   const columns = useMemo<ColumnDef<Submission>[]>(
     () => [
       {
@@ -268,6 +242,32 @@ export default function ReviewsPage() {
     ],
     []
   );
+
+  if (!isAuthenticated) {
+    return (
+      <div className={styles.container}>
+        <div className={styles.tableWrap} style={{ marginTop: '20px' }}>
+          <table className={styles.table}>
+            <tbody>
+              <tr>
+                <td>
+                  <div className={styles.emptyState}>
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+                      <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+                    </svg>
+                    <h3>Authentication required</h3>
+                    <p>Reviewing submissions requires an authenticated wallet session.</p>
+                    <button type="button" className={styles.clearFilterBtn} onClick={() => void reauthenticate()}>Sign verification</button>
+                  </div>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className={styles.container}>

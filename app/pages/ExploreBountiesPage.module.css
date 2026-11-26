@@ -484,6 +484,10 @@
   box-shadow: 0 14px 30px rgba(146, 64, 14, 0.18);
 }
 
+:global(:root[data-theme="dark"]) .bountyCardInReview .bountyAction {
+  color: #0b111a;
+}
+
 .reviewNotice {
   margin-top: 14px;
   border: 1px solid rgba(180, 83, 9, 0.18);

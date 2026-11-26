@@ -421,8 +421,12 @@ export function getAvailablePrizeSlots(
   const slots = getBountyPrizeSlots(bounty);
   const activeAllocs = (existingAllocations || []).filter((a) => a.status !== "cancelled");
 
+  const isSingleSlot = slots.length === 1 && slots[0]?.rank === 1;
+
   return slots.map((slot) => {
-    const alloc = activeAllocs.find((a) => a.rank === slot.rank);
+    const alloc = activeAllocs.find((a) =>
+      isSingleSlot ? a.rank === slot.rank || a.rank == null : a.rank === slot.rank,
+    );
     if (alloc) {
       const assignedName =
         alloc.users?.display_name ||
@@ -459,12 +463,18 @@ export function getPrizeSlotAmount(
       amountAda: matching.amount_ada,
     };
   }
-  // Fallback to full reward if rank 1 or single
-  const rewardAmount = Number(bounty?.reward_amount || 0);
-  const totalLovelace = Math.round(rewardAmount * LOVELACE_PER_ADA);
+  // Fallback only for single-winner rank 1
+  if (rank === 1 && (bounty?.payout_type === "single" || !bounty?.payout_type)) {
+    const rewardAmount = Number(bounty?.reward_amount || 0);
+    const totalLovelace = Math.round(rewardAmount * LOVELACE_PER_ADA);
+    return {
+      amountLovelace: totalLovelace,
+      amountAda: rewardAmount,
+    };
+  }
   return {
-    amountLovelace: totalLovelace,
-    amountAda: rewardAmount,
+    amountLovelace: 0,
+    amountAda: 0,
   };
 }
 

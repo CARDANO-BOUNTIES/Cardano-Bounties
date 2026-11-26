@@ -2670,3 +2670,7 @@ svg {
     justify-content: center;
   }
 }
+
+:root[data-theme="dark"] .waitlist-form input {
+  color: var(--text-primary);
+}

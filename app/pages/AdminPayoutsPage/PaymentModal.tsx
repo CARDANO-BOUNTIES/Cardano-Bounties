@@ -21,6 +21,7 @@ interface PaymentModalProps {
   resolveError: string | null;
   isSubmitting: boolean;
   isExecutingOnChain: boolean;
+  hasUnrecordedOnChainHash?: boolean;
   closeModal: () => void;
   recordManualPayout: () => void;
   executeOnChainPayout: () => void;
@@ -37,6 +38,7 @@ export function PaymentModal({
   resolveError,
   isSubmitting,
   isExecutingOnChain,
+  hasUnrecordedOnChainHash = false,
   closeModal,
   recordManualPayout,
   executeOnChainPayout,
@@ -130,8 +132,8 @@ export function PaymentModal({
           <button type="button" className={styles.rejectBtn} disabled={isSubmitting || isExecutingOnChain} onClick={() => void recordManualPayout()}>
             {isSubmitting ? <div className={styles.spinner} /> : "Record Manual Payout"}
           </button>
-          <button type="button" className={styles.approveBtn} disabled={isSubmitting || isExecutingOnChain} onClick={() => void executeOnChainPayout()}>
-            {isExecutingOnChain ? <div className={styles.spinner} /> : "Release On-Chain"}
+          <button type="button" className={styles.approveBtn} disabled={isSubmitting || isExecutingOnChain || hasUnrecordedOnChainHash} onClick={() => void executeOnChainPayout()}>
+            {isExecutingOnChain ? <div className={styles.spinner} /> : hasUnrecordedOnChainHash ? "Tx Already Sent" : "Release On-Chain"}
           </button>
         </div>
       </div>

@@ -1,0 +1,244 @@
+-- ============================================================
+-- Harden Payout RPCs: Authorization, NULL Hash Guard,
+-- Concurrent Confirmation Locking, and Duplicate Tx Prevention
+-- ============================================================
+
+-- Prevent duplicate non-cancelled allocation transaction hashes
+CREATE UNIQUE INDEX IF NOT EXISTS idx_allocations_unique_tx_hash
+  ON public.bounty_payout_allocations (transaction_hash)
+  WHERE transaction_hash IS NOT NULL AND status <> 'cancelled';
+
+-- ============================================================
+-- RPC: submit_allocation_payment
+-- ============================================================
+CREATE OR REPLACE FUNCTION public.submit_allocation_payment(
+  p_allocation_id          uuid,
+  p_tx_hash                text,
+  p_admin_id               uuid,
+  p_payout_address         text DEFAULT NULL,
+  p_payout_address_source  text DEFAULT NULL
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_allocation    record;
+  v_bounty_id     uuid;
+  v_bounty_status text;
+  v_finalized     boolean;
+  v_is_admin      boolean;
+BEGIN
+  IF p_tx_hash IS NULL OR p_tx_hash !~* '^[0-9a-f]{64}$' THEN
+    RETURN jsonb_build_object('ok', false, 'error', 'transaction_hash must be a 64 character hex transaction id');
+  END IF;
+
+  SELECT EXISTS (
+    SELECT 1 FROM public.users WHERE id = p_admin_id AND role = 'admin'
+  ) INTO v_is_admin;
+
+  IF NOT v_is_admin THEN
+    RETURN jsonb_build_object('ok', false, 'error', 'Forbidden: administrator role required');
+  END IF;
+
+  SELECT bounty_id INTO v_bounty_id
+  FROM public.bounty_payout_allocations
+  WHERE id = p_allocation_id;
+
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('ok', false, 'error', 'Allocation not found');
+  END IF;
+
+  -- Lock parent bounty before allocation row to match lock ordering across all payout RPCs
+  SELECT status, winners_finalized
+  INTO v_bounty_status, v_finalized
+  FROM public.bounties
+  WHERE id = v_bounty_id
+  FOR UPDATE;
+
+  SELECT * INTO v_allocation
+  FROM public.bounty_payout_allocations
+  WHERE id = p_allocation_id
+  FOR UPDATE;
+
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('ok', false, 'error', 'Allocation not found');
+  END IF;
+
+  IF v_allocation.status NOT IN ('pending', 'failed') THEN
+    RETURN jsonb_build_object('ok', false, 'error', 'Only pending or failed allocations can be submitted for payout');
+  END IF;
+
+  IF EXISTS (
+    SELECT 1
+    FROM public.bounty_payout_allocations
+    WHERE transaction_hash = p_tx_hash
+      AND id <> p_allocation_id
+      AND status <> 'cancelled'
+  ) THEN
+    RETURN jsonb_build_object('ok', false, 'error', 'Transaction hash has already been used for another allocation');
+  END IF;
+
+  IF NOT v_finalized OR v_bounty_status NOT IN ('payout_pending', 'partially_paid') THEN
+    RETURN jsonb_build_object(
+      'ok', false,
+      'error', 'Bounty winners must be finalized and bounty must be in payout_pending or partially_paid status'
+    );
+  END IF;
+
+  UPDATE public.bounty_payout_allocations
+  SET status                = 'processing',
+      transaction_hash      = p_tx_hash,
+      paid_by               = p_admin_id,
+      payout_address        = COALESCE(NULLIF(p_payout_address, ''), payout_address),
+      payout_address_source = COALESCE(NULLIF(p_payout_address_source, ''), payout_address_source),
+      payout_submitted_at   = now(),
+      payout_confirmed_at   = NULL,
+      payout_error          = NULL,
+      updated_at            = now()
+  WHERE id = p_allocation_id;
+
+  RETURN jsonb_build_object(
+    'ok',              true,
+    'status',          'processing',
+    'bounty_status',   v_bounty_status,
+    'contributor_id',  v_allocation.contributor_id,
+    'bounty_id',       v_allocation.bounty_id,
+    'amount_lovelace', v_allocation.amount_lovelace
+  );
+END;
+$$;
+
+-- ============================================================
+-- RPC: record_allocation_payment
+-- ============================================================
+CREATE OR REPLACE FUNCTION public.record_allocation_payment(
+  p_allocation_id          uuid,
+  p_tx_hash                text,
+  p_admin_id               uuid,
+  p_payout_address         text DEFAULT NULL,
+  p_payout_address_source  text DEFAULT NULL
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_allocation    record;
+  v_bounty_id     uuid;
+  v_bounty_status text;
+  v_finalized     boolean;
+  v_pending_count integer;
+  v_new_status    text;
+  v_is_admin      boolean;
+BEGIN
+  IF p_tx_hash IS NULL OR p_tx_hash !~* '^[0-9a-f]{64}$' THEN
+    RETURN jsonb_build_object('ok', false, 'error', 'transaction_hash must be a 64 character hex transaction id');
+  END IF;
+
+  SELECT EXISTS (
+    SELECT 1 FROM public.users WHERE id = p_admin_id AND role = 'admin'
+  ) INTO v_is_admin;
+
+  IF NOT v_is_admin THEN
+    RETURN jsonb_build_object('ok', false, 'error', 'Forbidden: administrator role required');
+  END IF;
+
+  SELECT bounty_id INTO v_bounty_id
+  FROM public.bounty_payout_allocations
+  WHERE id = p_allocation_id;
+
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('ok', false, 'error', 'Allocation not found');
+  END IF;
+
+  -- Lock parent bounty before allocation row to serialize concurrent confirmations
+  -- and maintain consistent lock ordering across all payout RPCs
+  SELECT status, winners_finalized
+  INTO v_bounty_status, v_finalized
+  FROM public.bounties
+  WHERE id = v_bounty_id
+  FOR UPDATE;
+
+  SELECT * INTO v_allocation
+  FROM public.bounty_payout_allocations
+  WHERE id = p_allocation_id
+  FOR UPDATE;
+
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('ok', false, 'error', 'Allocation not found');
+  END IF;
+
+  IF v_allocation.status NOT IN ('pending', 'processing', 'failed') THEN
+    RETURN jsonb_build_object('ok', false, 'error', 'Only unpaid allocations can be confirmed');
+  END IF;
+
+  IF EXISTS (
+    SELECT 1
+    FROM public.bounty_payout_allocations
+    WHERE transaction_hash = p_tx_hash
+      AND id <> p_allocation_id
+      AND status <> 'cancelled'
+  ) THEN
+    RETURN jsonb_build_object('ok', false, 'error', 'Transaction hash has already been used for another allocation');
+  END IF;
+
+  IF NOT v_finalized OR v_bounty_status NOT IN ('payout_pending', 'partially_paid') THEN
+    RETURN jsonb_build_object(
+      'ok', false,
+      'error', 'Bounty winners must be finalized and bounty must be in payout_pending or partially_paid status'
+    );
+  END IF;
+
+  UPDATE public.bounty_payout_allocations
+  SET status                = 'paid',
+      transaction_hash      = p_tx_hash,
+      paid_by               = p_admin_id,
+      paid_at               = now(),
+      payout_address        = COALESCE(NULLIF(p_payout_address, ''), payout_address),
+      payout_address_source = COALESCE(NULLIF(p_payout_address_source, ''), payout_address_source),
+      payout_submitted_at   = COALESCE(payout_submitted_at, now()),
+      payout_confirmed_at   = now(),
+      payout_error          = NULL,
+      updated_at            = now()
+  WHERE id = p_allocation_id;
+
+  UPDATE public.submissions
+  SET status           = 'paid',
+      paid_at          = now(),
+      transaction_hash = p_tx_hash,
+      updated_at       = now()
+  WHERE id = v_allocation.submission_id;
+
+  SELECT COUNT(*) INTO v_pending_count
+  FROM public.bounty_payout_allocations
+  WHERE bounty_id = v_allocation.bounty_id
+    AND status NOT IN ('paid', 'cancelled');
+
+  v_new_status := CASE WHEN v_pending_count = 0 THEN 'completed' ELSE 'partially_paid' END;
+
+  UPDATE public.bounties
+  SET status         = v_new_status,
+      payout_tx_hash = p_tx_hash,
+      updated_at     = now()
+  WHERE id = v_allocation.bounty_id;
+
+  RETURN jsonb_build_object(
+    'ok',              true,
+    'status',          'paid',
+    'bounty_status',   v_new_status,
+    'contributor_id',  v_allocation.contributor_id,
+    'bounty_id',       v_allocation.bounty_id,
+    'amount_lovelace', v_allocation.amount_lovelace
+  );
+END;
+$$;
+
+-- Restrict execution to trusted backend service role only
+REVOKE ALL ON FUNCTION public.submit_allocation_payment(uuid, text, uuid, text, text) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.record_allocation_payment(uuid, text, uuid, text, text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.submit_allocation_payment(uuid, text, uuid, text, text) TO service_role;
+GRANT EXECUTE ON FUNCTION public.record_allocation_payment(uuid, text, uuid, text, text) TO service_role;
+

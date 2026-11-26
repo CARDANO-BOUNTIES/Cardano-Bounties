@@ -75,7 +75,7 @@ describe("formatLovelaceAsAda", () => {
 // ---------------------------------------------------------------------------
 describe("formatDate", () => {
   it("formats a valid ISO date", () => {
-    const result = formatDate("2026-07-22T00:00:00Z");
+    const result = formatDate("2026-07-22T00:00:00");
     expect(result).toContain("2026");
     expect(result).toContain("22");
   });

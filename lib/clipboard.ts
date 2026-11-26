@@ -18,8 +18,10 @@ export async function copyToClipboard(text: string): Promise<boolean> {
   }
 
   // 2. Legacy fallback using document.execCommand('copy')
+  const previousFocus = document.activeElement as { focus?: () => void } | null;
+  let textArea: HTMLTextAreaElement | null = null;
   try {
-    const textArea = document.createElement("textarea");
+    textArea = document.createElement("textarea");
     textArea.value = text;
 
     // Prevent scrolling and maintain viewport position
@@ -40,10 +42,19 @@ export async function copyToClipboard(text: string): Promise<boolean> {
     textArea.focus();
     textArea.select();
 
-    const successful = document.execCommand("copy");
-    document.body.removeChild(textArea);
-    return successful;
+    return document.execCommand("copy");
   } catch {
     return false;
+  } finally {
+    if (textArea) {
+      try {
+        document.body.removeChild(textArea);
+      } catch {
+        // Ignore if already detached
+      }
+    }
+    if (previousFocus && typeof previousFocus.focus === "function") {
+      previousFocus.focus();
+    }
   }
 }

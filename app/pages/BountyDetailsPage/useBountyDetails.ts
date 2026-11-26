@@ -7,6 +7,7 @@ import { authFetch } from "@/lib/api";
 import type { Bounty, Submission as BountySubmission } from "@/types/bounty";
 import { isValidUrl } from "@/lib/formatters";
 import { isAcceptingContributions } from "@/lib/bountyHelpers";
+import { isPastDeadline } from "@/features/bounties/domain/bountyLifecycle";
 import type { DetailTab } from "./types";
 import { splitBrief } from "./types";
 
@@ -63,7 +64,8 @@ export function useBountyDetails(bountyId: string) {
     [bounty?.bounty_instructions],
   );
   const submissions = bounty?.submissions || [];
-  const acceptsContributions = isAcceptingContributions(bounty?.status);
+  const isDeadlineExpired = isPastDeadline(bounty?.deadline);
+  const acceptsContributions = isAcceptingContributions(bounty?.status) && !isDeadlineExpired;
   const detailTabs = useMemo(
     () =>
       [
@@ -98,7 +100,11 @@ export function useBountyDetails(bountyId: string) {
     setSubmissionSuccess("");
 
     if (!acceptsContributions) {
-      setSubmissionError("This bounty is in review and is no longer accepting contributions.");
+      setSubmissionError(
+        isDeadlineExpired
+          ? "This bounty deadline has passed and is no longer accepting contributions."
+          : "This bounty is in review and is no longer accepting contributions.",
+      );
       return;
     }
 
@@ -125,12 +131,17 @@ export function useBountyDetails(bountyId: string) {
     setIsSubmitting(true);
 
     try {
-      const content = [
-        contributionLink.trim() ? `Contribution link: ${contributionLink.trim()}` : "",
-        contributionNotes.trim() ? `Notes:\n${contributionNotes.trim()}` : "",
-      ]
-        .filter(Boolean)
-        .join("\n\n");
+      const trimmedLink = contributionLink.trim();
+      const trimmedNotes = contributionNotes.trim();
+      const content =
+        trimmedLink && !trimmedNotes
+          ? trimmedLink
+          : [
+              trimmedLink ? `Contribution link: ${trimmedLink}` : "",
+              trimmedNotes ? `Notes:\n${trimmedNotes}` : "",
+            ]
+              .filter(Boolean)
+              .join("\n\n");
 
       const response = await authFetch("/api/submissions", {
         method: "POST",

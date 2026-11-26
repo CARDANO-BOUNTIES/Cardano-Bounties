@@ -55,7 +55,9 @@ export function useAdminSubmissionsWorkspace() {
   }, [loadDashboard]);
 
   const items = useMemo(() => {
-    let list = data?.queues.pending_submissions || [];
+    let list = (data?.queues as { all_submissions?: typeof data.queues.pending_submissions } | undefined)?.all_submissions
+      || data?.queues.pending_submissions
+      || [];
 
     if (filter !== "all") {
       list = list.filter((s) => s.status.toLowerCase() === filter);
@@ -114,6 +116,7 @@ export function useAdminSubmissionsWorkspace() {
       return;
     }
     let cancelled = false;
+    setBountyAllocations([]);
     setLoadingAllocations(true);
     authFetch(`/api/admin/allocations?bounty_id=${selectedBounty.id}`)
       .then(async (res) => {

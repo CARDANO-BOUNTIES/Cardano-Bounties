@@ -54,6 +54,7 @@ export function AdminPayoutsPage() {
     resolveError,
     isSubmitting,
     isExecutingOnChain,
+    hasUnrecordedOnChainHash,
     openReleaseModal,
     closeModal,
     recordManualPayout,
@@ -201,6 +202,7 @@ export function AdminPayoutsPage() {
           resolveError={resolveError}
           isSubmitting={isSubmitting}
           isExecutingOnChain={isExecutingOnChain}
+          hasUnrecordedOnChainHash={hasUnrecordedOnChainHash}
           closeModal={closeModal}
           recordManualPayout={recordManualPayout}
           executeOnChainPayout={executeOnChainPayout}

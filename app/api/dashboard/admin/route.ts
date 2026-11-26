@@ -205,6 +205,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
       bounty_reviews:       awaitingBounties,
       non_live_bounties:    nonLiveBounties,
       pending_submissions:  pendingSubmissions,
+      all_submissions:      submissions,
       in_review_bounties:   inReviewBounties,
       refund_candidates:    refundCandidates,
     },

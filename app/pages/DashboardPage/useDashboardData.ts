@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAppWallet } from "@/components/wallet/WalletProvider";
 import { useToast } from "@/components/toast/ToastProvider";
 import { authFetch } from "@/lib/api";
@@ -26,17 +26,27 @@ export function useDashboardData() {
 
   const dashboardRole = role === "admin" ? "admin" : "poster";
 
+  const requestGenRef = useRef(0);
+  const sessionRef = useRef({ isAuthenticated, stakeAddress, dashboardRole });
+  sessionRef.current = { isAuthenticated, stakeAddress, dashboardRole };
+
   const loadDashboard = useCallback(async () => {
+    const requestGen = ++requestGenRef.current;
+
     if (!isAuthenticated) {
+      setData(null);
       setIsLoading(false);
       return;
     }
+
+    const expectedStake = stakeAddress;
+    const expectedRole = dashboardRole;
 
     setIsLoading(true);
     setError("");
 
     try {
-      const response = await authFetch(`/api/dashboard/${dashboardRole}`, {
+      const response = await authFetch(`/api/dashboard/${expectedRole}`, {
         headers: { Accept: "application/json" },
       });
       const payload = (await response.json()) as DashboardResponse;
@@ -45,13 +55,34 @@ export function useDashboardData() {
         throw new Error(payload.error || "Unable to load dashboard.");
       }
 
+      const current = sessionRef.current;
+      if (
+        requestGenRef.current !== requestGen ||
+        !current.isAuthenticated ||
+        current.stakeAddress !== expectedStake ||
+        current.dashboardRole !== expectedRole
+      ) {
+        return;
+      }
+
       setData(payload);
     } catch (err) {
+      const current = sessionRef.current;
+      if (
+        requestGenRef.current !== requestGen ||
+        !current.isAuthenticated ||
+        current.stakeAddress !== expectedStake ||
+        current.dashboardRole !== expectedRole
+      ) {
+        return;
+      }
       setError(err instanceof Error ? err.message : "Unable to load dashboard.");
     } finally {
-      setIsLoading(false);
+      if (requestGenRef.current === requestGen) {
+        setIsLoading(false);
+      }
     }
-  }, [dashboardRole, isAuthenticated]);
+  }, [dashboardRole, isAuthenticated, stakeAddress]);
 
   useEffect(() => {
     const initialTimer = window.setTimeout(() => {

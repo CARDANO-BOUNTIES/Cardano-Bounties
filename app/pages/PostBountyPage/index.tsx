@@ -16,6 +16,9 @@ export function PostBountyPage() {
     handleLogoChange,
     projectLogoName,
     isDraftSaved,
+    pendingEscrow,
+    retryEscrowVerification,
+    dismissPendingEscrow,
     payoutType,
     setPayoutType,
     maxWinners,
@@ -73,6 +76,9 @@ export function PostBountyPage() {
           handleLogoChange={handleLogoChange}
           projectLogoName={projectLogoName}
           isDraftSaved={isDraftSaved}
+          pendingEscrow={pendingEscrow}
+          retryEscrowVerification={retryEscrowVerification}
+          dismissPendingEscrow={dismissPendingEscrow}
           payoutType={payoutType}
           setPayoutType={setPayoutType}
           maxWinners={maxWinners}

@@ -13,8 +13,12 @@ async function getContributorProfile(contributorId: string) {
   return data || null;
 }
 
-function validateSubmissionContent(content: string): { ok: boolean; error?: string } {
-  const trimmed = content.trim()
+function validateSubmissionContent(content: unknown): { ok: boolean; error?: string } {
+  if (typeof content !== "string") {
+    return { ok: false, error: "content must be a string" };
+  }
+
+  const trimmed = content.trim();
 
   if (!trimmed) {
     return { ok: false, error: 'content is required' }
@@ -59,7 +63,7 @@ export async function POST(req: NextRequest) {
   const body = await req.json();
   const { bounty_id, content } = body;
 
-  if (!bounty_id || !content) {
+  if (typeof bounty_id !== "string" || !bounty_id.trim() || typeof content !== "string" || !content.trim()) {
     return NextResponse.json(
       { error: "bounty_id and content are required" },
       { status: 400 },

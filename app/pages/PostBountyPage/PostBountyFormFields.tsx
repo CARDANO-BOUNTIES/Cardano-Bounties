@@ -2,9 +2,10 @@
 
 import type { ChangeEvent, FormEvent } from "react";
 import Link from "next/link";
-import { MAX_REWARD_ADA, MAX_WINNERS, PAYOUT_TYPE } from "@/lib/bountyContract";
+import { LOVELACE_PER_ADA, MAX_REWARD_ADA, MAX_WINNERS, PAYOUT_TYPE } from "@/lib/bountyContract";
 import type { PayoutType } from "@/types/bounty";
 import type { BountyForm, FieldErrors } from "./types";
+import type { PendingEscrowRecord } from "./usePostBountyForm";
 import {
   bountyTypes,
   MIN_TITLE_LENGTH,
@@ -27,6 +28,9 @@ export function PostBountyFormFields({
   handleLogoChange,
   projectLogoName,
   isDraftSaved,
+  pendingEscrow,
+  retryEscrowVerification,
+  dismissPendingEscrow,
   payoutType,
   setPayoutType,
   maxWinners,
@@ -46,6 +50,9 @@ export function PostBountyFormFields({
   handleLogoChange: (event: ChangeEvent<HTMLInputElement>) => void;
   projectLogoName: string;
   isDraftSaved: boolean;
+  pendingEscrow: PendingEscrowRecord | null;
+  retryEscrowVerification: () => Promise<void>;
+  dismissPendingEscrow: () => void;
   payoutType: PayoutType;
   setPayoutType: (type: PayoutType) => void;
   maxWinners: number | string;
@@ -78,6 +85,31 @@ export function PostBountyFormFields({
         {submitError ? (
           <div className={styles.errorMessage} role="alert">
             {submitError}
+          </div>
+        ) : null}
+
+        {pendingEscrow ? (
+          <div className={styles.errorMessage} role="alert" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+            <strong>Escrow payment already submitted ({pendingEscrow.title})</strong>
+            <span>
+              Your wallet transaction (<code>{pendingEscrow.txHash.slice(0, 12)}…</code>) was sent, but backend recording has not finished. Do not submit a new bounty.
+            </span>
+            <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+              <button
+                type="button"
+                disabled={isSubmitting}
+                onClick={() => void retryEscrowVerification()}
+              >
+                Retry Escrow Verification
+              </button>
+              <button
+                type="button"
+                disabled={isSubmitting}
+                onClick={dismissPendingEscrow}
+              >
+                Dismiss
+              </button>
+            </div>
           </div>
         ) : null}
 
@@ -234,8 +266,12 @@ export function PostBountyFormFields({
 
         {payoutType === PAYOUT_TYPE.ManualSplit ? (() => {
           const rewardAda = Number(form.reward_amount) || 0;
-          const prizeSum = prizeRows.reduce((s, r) => s + (Number(r.ada) || 0), 0);
-          const remaining = Math.round((rewardAda - prizeSum) * 1e6) / 1e6;
+          const rewardLovelace = Math.round(rewardAda * LOVELACE_PER_ADA);
+          const prizeSumLovelace = prizeRows.reduce((s, r) => s + Math.round((Number(r.ada) || 0) * LOVELACE_PER_ADA), 0);
+          const remainingLovelace = rewardLovelace - prizeSumLovelace;
+          const prizeSum = prizeSumLovelace / LOVELACE_PER_ADA;
+          const remaining = remainingLovelace / LOVELACE_PER_ADA;
+          const isMismatch = remainingLovelace !== 0;
           const rankLabel = (r: number) => r === 1 ? "🥇 1st" : r === 2 ? "🥈 2nd" : r === 3 ? "🥉 3rd" : `${r}th`;
           return (
             <div className={styles.prizeStructureSection}>
@@ -251,7 +287,7 @@ export function PostBountyFormFields({
                     aria-label={`${rankLabel(row.rank)} place prize in ADA`}
                     onChange={(e) => {
                       const val = e.target.value;
-                      if (val === "" || /^\d*\.?\d*$/.test(val)) {
+                      if (val === "" || /^\d*(\.\d{0,2})?$/.test(val)) {
                         const updated = [...prizeRows];
                         updated[i] = { ...updated[i], ada: val };
                         setPrizeRows(updated);
@@ -261,11 +297,11 @@ export function PostBountyFormFields({
                   <span className={styles.prizeAdaLabel}>ADA</span>
                 </div>
               ))}
-              <div className={`${styles.prizeTotal} ${Math.abs(remaining) > 0.001 ? styles.prizeTotalError : styles.prizeTotalOk}`}>
+              <div className={`${styles.prizeTotal} ${isMismatch ? styles.prizeTotalError : styles.prizeTotalOk}`}>
                 <span>Pool: {rewardAda} ADA</span>
                 <span>Allocated: {prizeSum.toFixed(6)} ADA</span>
                 <span>Remaining: {remaining.toFixed(6)} ADA</span>
-                {Math.abs(remaining) > 0.001 ? (
+                {isMismatch ? (
                   <span className={styles.prizeWarning}>Prizes must sum exactly to the reward pool before submitting.</span>
                 ) : (
                   <span className={styles.prizeOk}>Prize allocation complete.</span>
@@ -395,7 +431,7 @@ export function PostBountyFormFields({
         </div>
 
         <div className={styles.formActions}>
-          <button type="submit" disabled={isSubmitting}>
+          <button type="submit" disabled={isSubmitting || Boolean(pendingEscrow)}>
             Post bounty
           </button>
           <Link href="/explore">View bounties</Link>
