@@ -64,6 +64,26 @@ export function useBountyDetails(bountyId: string) {
     [bounty?.bounty_instructions],
   );
   const submissions = bounty?.submissions || [];
+  const [, setUtcDayTick] = useState(0);
+
+  useEffect(() => {
+    if (!bounty?.deadline || isPastDeadline(bounty.deadline)) return;
+
+    const now = new Date();
+    const nextUtcMidnight = Date.UTC(
+      now.getUTCFullYear(),
+      now.getUTCMonth(),
+      now.getUTCDate() + 1,
+    );
+    const delayMs = Math.max(1_000, nextUtcMidnight - now.getTime() + 50);
+
+    const timer = window.setTimeout(() => {
+      setUtcDayTick((tick) => tick + 1);
+    }, delayMs);
+
+    return () => window.clearTimeout(timer);
+  }, [bounty?.deadline]);
+
   const isDeadlineExpired = isPastDeadline(bounty?.deadline);
   const acceptsContributions = isAcceptingContributions(bounty?.status) && !isDeadlineExpired;
   const detailTabs = useMemo(
@@ -99,9 +119,10 @@ export function useBountyDetails(bountyId: string) {
     setSubmissionError("");
     setSubmissionSuccess("");
 
-    if (!acceptsContributions) {
+    const deadlineExpiredNow = isPastDeadline(bounty?.deadline);
+    if (!isAcceptingContributions(bounty?.status) || deadlineExpiredNow) {
       setSubmissionError(
-        isDeadlineExpired
+        deadlineExpiredNow
           ? "This bounty deadline has passed and is no longer accepting contributions."
           : "This bounty is in review and is no longer accepting contributions.",
       );

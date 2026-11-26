@@ -37,6 +37,39 @@ export type PendingEscrowRecord = {
   title: string;
 };
 
+function readPendingEscrowsFromStorage(): PendingEscrowRecord[] {
+  try {
+    const raw = localStorage.getItem(PENDING_ESCROW_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      return parsed.filter(
+        (item): item is PendingEscrowRecord =>
+          Boolean(item && typeof item.bountyId === "string" && typeof item.txHash === "string"),
+      );
+    }
+    if (parsed && typeof parsed.bountyId === "string" && typeof parsed.txHash === "string") {
+      return [parsed as PendingEscrowRecord];
+    }
+    return [];
+  } catch {
+    return [];
+  }
+}
+
+function writePendingEscrowsToStorage(records: PendingEscrowRecord[]): boolean {
+  try {
+    if (records.length === 0) {
+      localStorage.removeItem(PENDING_ESCROW_STORAGE_KEY);
+    } else {
+      localStorage.setItem(PENDING_ESCROW_STORAGE_KEY, JSON.stringify(records));
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function usePostBountyForm() {
   const router = useRouter();
   const { wallet, connected, isAuthenticated, reauthenticate } = useAppWallet();
@@ -51,7 +84,8 @@ export function usePostBountyForm() {
   const [projectLogoName, setProjectLogoName] = useState("");
   const [showConfirmModal, setShowConfirmModal] = useState(false);
   const [isDraftSaved, setIsDraftSaved] = useState(false);
-  const [pendingEscrow, setPendingEscrow] = useState<PendingEscrowRecord | null>(null);
+  const [pendingEscrows, setPendingEscrows] = useState<PendingEscrowRecord[]>([]);
+  const pendingEscrow = pendingEscrows[0] ?? null;
   // Payout structure state
   const [payoutType, setPayoutType] = useState<PayoutType>(PAYOUT_TYPE.Single);
   const [maxWinners, setMaxWinners] = useState<number | string>(2);
@@ -82,18 +116,11 @@ export function usePostBountyForm() {
       }
     }
 
-    const savedPendingEscrow = localStorage.getItem(PENDING_ESCROW_STORAGE_KEY);
-    if (savedPendingEscrow) {
-      try {
-        const parsedPending = JSON.parse(savedPendingEscrow) as PendingEscrowRecord;
-        if (parsedPending?.bountyId && parsedPending?.txHash) {
-          setTimeout(() => {
-            setPendingEscrow(parsedPending);
-          }, 0);
-        }
-      } catch (err) {
-        console.error("Failed to parse pending escrow record", err);
-      }
+    const storedEscrows = readPendingEscrowsFromStorage();
+    if (storedEscrows.length > 0) {
+      setTimeout(() => {
+        setPendingEscrows(storedEscrows);
+      }, 0);
     }
   }, []);
 
@@ -312,8 +339,17 @@ export function usePostBountyForm() {
         txHash,
         title: payload.title,
       };
-      setPendingEscrow(pendingRecord);
-      localStorage.setItem(PENDING_ESCROW_STORAGE_KEY, JSON.stringify(pendingRecord));
+      setPendingEscrows((prev) => [...prev.filter((r) => r.bountyId !== data.id), pendingRecord]);
+      const storedOnDisk = writePendingEscrowsToStorage([
+        ...readPendingEscrowsFromStorage().filter((r) => r.bountyId !== data.id),
+        pendingRecord,
+      ]);
+      if (!storedOnDisk) {
+        toast.error(
+          "Local recovery data not saved",
+          "Browser storage could not save recovery details. Keep this tab open until escrow recording finishes.",
+        );
+      }
 
       setSubmitStep("Recording escrow transaction...");
       const escrowRecord = await recordEscrowWithRetry({
@@ -325,8 +361,10 @@ export function usePostBountyForm() {
         },
       });
 
-      setPendingEscrow(null);
-      localStorage.removeItem(PENDING_ESCROW_STORAGE_KEY);
+      setPendingEscrows((prev) => prev.filter((r) => r.bountyId !== data.id));
+      writePendingEscrowsToStorage(
+        readPendingEscrowsFromStorage().filter((r) => r.bountyId !== data.id),
+      );
       setCreatedTitle(escrowRecord.title || escrowRecord.bounty?.title || data.title || payload.title);
       setForm(initialForm);
       setPayoutType(PAYOUT_TYPE.Single);
@@ -381,8 +419,9 @@ export function usePostBountyForm() {
     }
   }
 
-  async function retryEscrowVerification() {
-    if (!pendingEscrow || !ESCROW_ADDRESS) return;
+  async function retryEscrowVerification(targetRecord?: PendingEscrowRecord) {
+    const recordToVerify = targetRecord ?? pendingEscrow;
+    if (!recordToVerify || !ESCROW_ADDRESS) return;
     setIsSubmitting(true);
     setSubmitStep("Retrying escrow verification...");
     setSubmitError("");
@@ -394,17 +433,19 @@ export function usePostBountyForm() {
       }
 
       const escrowRecord = await recordEscrowWithRetry({
-        bountyId: pendingEscrow.bountyId,
-        txHash: pendingEscrow.txHash,
+        bountyId: recordToVerify.bountyId,
+        txHash: recordToVerify.txHash,
         escrowAddress: ESCROW_ADDRESS,
         onRetry: (attempt) => {
           setSubmitStep(`Waiting for Blockfrost indexing... retry ${attempt}/9`);
         },
       });
 
-      setPendingEscrow(null);
-      localStorage.removeItem(PENDING_ESCROW_STORAGE_KEY);
-      setCreatedTitle(escrowRecord.title || escrowRecord.bounty?.title || pendingEscrow.title);
+      setPendingEscrows((prev) => prev.filter((r) => r.bountyId !== recordToVerify.bountyId));
+      writePendingEscrowsToStorage(
+        readPendingEscrowsFromStorage().filter((r) => r.bountyId !== recordToVerify.bountyId),
+      );
+      setCreatedTitle(escrowRecord.title || escrowRecord.bounty?.title || recordToVerify.title);
       setForm(initialForm);
       setPayoutType(PAYOUT_TYPE.Single);
       setMaxWinners(2);
@@ -436,9 +477,13 @@ export function usePostBountyForm() {
     }
   }
 
-  function dismissPendingEscrow() {
-    setPendingEscrow(null);
-    localStorage.removeItem(PENDING_ESCROW_STORAGE_KEY);
+  function dismissPendingEscrow(bountyId?: string) {
+    const targetId = bountyId ?? pendingEscrow?.bountyId;
+    if (!targetId) return;
+    setPendingEscrows((prev) => prev.filter((r) => r.bountyId !== targetId));
+    writePendingEscrowsToStorage(
+      readPendingEscrowsFromStorage().filter((r) => r.bountyId !== targetId),
+    );
     setSubmitError("");
   }
 

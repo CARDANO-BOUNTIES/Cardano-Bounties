@@ -150,14 +150,19 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     if (s.status === SUBMISSION_STATUS.Approved)
       approvedCountMap.set(s.bounty_id, (approvedCountMap.get(s.bounty_id) ?? 0) + 1);
   }
-  const pendingSubmissions = submissions
-    .filter((s) => s.status === SUBMISSION_STATUS.Pending)
-    .map((s) => ({
-      ...s,
-      bounties: s.bounties
-        ? { ...s.bounties, submission_count: subCountMap.get(s.bounty_id ?? "") ?? 1, approved_count: approvedCountMap.get(s.bounty_id ?? "") ?? 0 }
-        : s.bounties,
-    }));
+  const submissionsWithCounts = submissions.map((s) => ({
+    ...s,
+    bounties: s.bounties
+      ? {
+          ...s.bounties,
+          submission_count: subCountMap.get(s.bounty_id ?? "") ?? 1,
+          approved_count: approvedCountMap.get(s.bounty_id ?? "") ?? 0,
+        }
+      : s.bounties,
+  }));
+  const pendingSubmissions = submissionsWithCounts.filter(
+    (s) => s.status === SUBMISSION_STATUS.Pending,
+  );
   const refundCandidates       = bounties.filter((b) =>
     [BOUNTY_STATUS.Rejected, BOUNTY_STATUS.Cancelled, BOUNTY_STATUS.Expired].includes(b.status),
   );
@@ -205,7 +210,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
       bounty_reviews:       awaitingBounties,
       non_live_bounties:    nonLiveBounties,
       pending_submissions:  pendingSubmissions,
-      all_submissions:      submissions,
+      all_submissions:      submissionsWithCounts,
       in_review_bounties:   inReviewBounties,
       refund_candidates:    refundCandidates,
     },

@@ -97,7 +97,14 @@ export async function PATCH(
   let finalRank: number | null = null;
   let finalAmountLovelace: number | null = null;
 
-  if (status === SUBMISSION_STATUS.Approved && bounty && adminId) {
+  if (status === SUBMISSION_STATUS.Approved) {
+    if (!bounty || !adminId) {
+      return NextResponse.json(
+        { error: "Bounty context and admin identity are required to approve a submission" },
+        { status: 400 },
+      );
+    }
+
     const validSlots = getBountyPrizeSlots(bounty);
 
     if (typeof body.rank === "number" && Number.isInteger(body.rank) && body.rank >= 1) {
@@ -106,18 +113,25 @@ export async function PATCH(
       finalRank = 1;
     }
 
-    if (finalRank !== null && !validSlots.some((s) => s.rank === finalRank)) {
+    if (finalRank === null || !validSlots.some((s) => s.rank === finalRank)) {
       return NextResponse.json(
-        { error: `Invalid rank ${finalRank} for this bounty's prize configuration` },
+        { error: `Invalid or missing rank (${finalRank ?? "none"}) for this bounty's prize configuration` },
         { status: 400 },
       );
     }
 
     if (typeof body.amount_lovelace === "number" && body.amount_lovelace > 0) {
       finalAmountLovelace = Math.round(body.amount_lovelace);
-    } else if (finalRank) {
+    } else {
       const slot = getPrizeSlotAmount(bounty, finalRank);
       finalAmountLovelace = slot.amountLovelace;
+    }
+
+    if (!finalAmountLovelace || finalAmountLovelace <= 0) {
+      return NextResponse.json(
+        { error: "Allocation amount must be a positive lovelace value" },
+        { status: 400 },
+      );
     }
   }
 
@@ -147,17 +161,6 @@ export async function PATCH(
       { error: "Submission has already been reviewed" },
       { status: 409 },
     );
-  }
-
-  // On approval, automatically move bounty to in_review if it was open
-  if (status === SUBMISSION_STATUS.Approved && bounty && bounty.status === BOUNTY_STATUS.Open) {
-    await supabaseAdmin
-      .from("bounties")
-      .update({
-        status: BOUNTY_STATUS.InReview,
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", bounty.id);
   }
 
   let allocationResult: { ok: boolean; error?: string } | null = null;
@@ -201,8 +204,8 @@ export async function PATCH(
     }
 
     if (allocationResult && !allocationResult.ok) {
-      // Revert submission back to pending so the admin can retry cleanly
-      await supabaseAdmin
+      // Revert submission back to pending and verify rollback succeeds
+      const { data: rolledBack, error: rollbackError } = await supabaseAdmin
         .from("submissions")
         .update({
           status: SUBMISSION_STATUS.Pending,
@@ -210,12 +213,39 @@ export async function PATCH(
           updated_at: new Date().toISOString(),
         })
         .eq("id", id)
-        .eq("status", SUBMISSION_STATUS.Approved);
+        .eq("status", SUBMISSION_STATUS.Approved)
+        .select("id")
+        .maybeSingle();
+
+      if (rollbackError || !rolledBack) {
+        return NextResponse.json(
+          {
+            error:
+              rollbackError?.message ||
+              "Allocation failed and submission status rollback could not be confirmed. Manual reconciliation required.",
+            reconciliation_required: true,
+            allocation: allocationResult,
+          },
+          { status: 500 },
+        );
+      }
 
       return NextResponse.json(
         { error: allocationResult.error || "Failed to allocate prize for approved submission", allocation: allocationResult },
         { status: 409 },
       );
+    }
+
+    // Transition bounty from Open to InReview only after allocation succeeds
+    if (bounty.status === BOUNTY_STATUS.Open) {
+      await supabaseAdmin
+        .from("bounties")
+        .update({
+          status: BOUNTY_STATUS.InReview,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", bounty.id)
+        .eq("status", BOUNTY_STATUS.Open);
     }
   }
 

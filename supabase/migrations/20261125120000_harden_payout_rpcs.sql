@@ -1,11 +1,48 @@
 -- ============================================================
 -- Harden Payout RPCs: Authorization, NULL Hash Guard,
+-- Canonical Hash Normalization, Idempotency,
 -- Concurrent Confirmation Locking, and Duplicate Tx Prevention
 -- ============================================================
 
--- Prevent duplicate non-cancelled allocation transaction hashes
+-- Preflight: stop if any duplicate non-cancelled transaction hashes exist
+DO $$
+DECLARE
+  v_dup_summary text;
+BEGIN
+  SELECT string_agg(
+    format('hash=%s count=%s ids=[%s]', norm_hash, dup_count, alloc_ids),
+    '; '
+  )
+  INTO v_dup_summary
+  FROM (
+    SELECT
+      lower(btrim(transaction_hash)) AS norm_hash,
+      count(*) AS dup_count,
+      string_agg(id::text, ', ' ORDER BY created_at, id) AS alloc_ids
+    FROM public.bounty_payout_allocations
+    WHERE transaction_hash IS NOT NULL
+      AND status <> 'cancelled'
+    GROUP BY lower(btrim(transaction_hash))
+    HAVING count(*) > 1
+  ) dupes;
+
+  IF v_dup_summary IS NOT NULL THEN
+    RAISE EXCEPTION
+      'Cannot create unique index idx_allocations_unique_tx_hash; duplicate non-cancelled transaction_hash values found: %',
+      v_dup_summary;
+  END IF;
+END;
+$$;
+
+-- Normalize existing transaction hashes to canonical lowercase
+UPDATE public.bounty_payout_allocations
+SET transaction_hash = lower(btrim(transaction_hash))
+WHERE transaction_hash IS NOT NULL
+  AND transaction_hash <> lower(btrim(transaction_hash));
+
+-- Prevent duplicate non-cancelled allocation transaction hashes (case-insensitive)
 CREATE UNIQUE INDEX IF NOT EXISTS idx_allocations_unique_tx_hash
-  ON public.bounty_payout_allocations (transaction_hash)
+  ON public.bounty_payout_allocations (lower(transaction_hash))
   WHERE transaction_hash IS NOT NULL AND status <> 'cancelled';
 
 -- ============================================================
@@ -29,10 +66,13 @@ DECLARE
   v_bounty_status text;
   v_finalized     boolean;
   v_is_admin      boolean;
+  v_tx_hash       text;
 BEGIN
-  IF p_tx_hash IS NULL OR p_tx_hash !~* '^[0-9a-f]{64}$' THEN
+  IF p_tx_hash IS NULL OR btrim(p_tx_hash) !~* '^[0-9a-f]{64}$' THEN
     RETURN jsonb_build_object('ok', false, 'error', 'transaction_hash must be a 64 character hex transaction id');
   END IF;
+
+  v_tx_hash := lower(btrim(p_tx_hash));
 
   SELECT EXISTS (
     SELECT 1 FROM public.users WHERE id = p_admin_id AND role = 'admin'
@@ -73,7 +113,7 @@ BEGIN
   IF EXISTS (
     SELECT 1
     FROM public.bounty_payout_allocations
-    WHERE transaction_hash = p_tx_hash
+    WHERE lower(transaction_hash) = v_tx_hash
       AND id <> p_allocation_id
       AND status <> 'cancelled'
   ) THEN
@@ -89,7 +129,7 @@ BEGIN
 
   UPDATE public.bounty_payout_allocations
   SET status                = 'processing',
-      transaction_hash      = p_tx_hash,
+      transaction_hash      = v_tx_hash,
       paid_by               = p_admin_id,
       payout_address        = COALESCE(NULLIF(p_payout_address, ''), payout_address),
       payout_address_source = COALESCE(NULLIF(p_payout_address_source, ''), payout_address_source),
@@ -133,10 +173,13 @@ DECLARE
   v_pending_count integer;
   v_new_status    text;
   v_is_admin      boolean;
+  v_tx_hash       text;
 BEGIN
-  IF p_tx_hash IS NULL OR p_tx_hash !~* '^[0-9a-f]{64}$' THEN
+  IF p_tx_hash IS NULL OR btrim(p_tx_hash) !~* '^[0-9a-f]{64}$' THEN
     RETURN jsonb_build_object('ok', false, 'error', 'transaction_hash must be a 64 character hex transaction id');
   END IF;
+
+  v_tx_hash := lower(btrim(p_tx_hash));
 
   SELECT EXISTS (
     SELECT 1 FROM public.users WHERE id = p_admin_id AND role = 'admin'
@@ -171,14 +214,37 @@ BEGIN
     RETURN jsonb_build_object('ok', false, 'error', 'Allocation not found');
   END IF;
 
+  -- Idempotent handling for already-paid allocations with the same normalized hash
+  IF v_allocation.status = 'paid' THEN
+    IF lower(btrim(COALESCE(v_allocation.transaction_hash, ''))) = v_tx_hash THEN
+      RETURN jsonb_build_object(
+        'ok',               true,
+        'already_recorded', true,
+        'status',           'paid',
+        'bounty_status',    v_bounty_status,
+        'contributor_id',   v_allocation.contributor_id,
+        'bounty_id',        v_allocation.bounty_id,
+        'amount_lovelace',  v_allocation.amount_lovelace
+      );
+    END IF;
+    RETURN jsonb_build_object('ok', false, 'error', 'Allocation is already paid with a different transaction hash');
+  END IF;
+
   IF v_allocation.status NOT IN ('pending', 'processing', 'failed') THEN
     RETURN jsonb_build_object('ok', false, 'error', 'Only unpaid allocations can be confirmed');
+  END IF;
+
+  -- Require matching hash when confirming an in-flight processing allocation
+  IF v_allocation.status = 'processing'
+     AND v_allocation.transaction_hash IS NOT NULL
+     AND lower(btrim(v_allocation.transaction_hash)) <> v_tx_hash THEN
+    RETURN jsonb_build_object('ok', false, 'error', 'Transaction hash does not match the processing allocation transaction hash');
   END IF;
 
   IF EXISTS (
     SELECT 1
     FROM public.bounty_payout_allocations
-    WHERE transaction_hash = p_tx_hash
+    WHERE lower(transaction_hash) = v_tx_hash
       AND id <> p_allocation_id
       AND status <> 'cancelled'
   ) THEN
@@ -194,7 +260,7 @@ BEGIN
 
   UPDATE public.bounty_payout_allocations
   SET status                = 'paid',
-      transaction_hash      = p_tx_hash,
+      transaction_hash      = v_tx_hash,
       paid_by               = p_admin_id,
       paid_at               = now(),
       payout_address        = COALESCE(NULLIF(p_payout_address, ''), payout_address),
@@ -208,7 +274,7 @@ BEGIN
   UPDATE public.submissions
   SET status           = 'paid',
       paid_at          = now(),
-      transaction_hash = p_tx_hash,
+      transaction_hash = v_tx_hash,
       updated_at       = now()
   WHERE id = v_allocation.submission_id;
 
@@ -221,7 +287,7 @@ BEGIN
 
   UPDATE public.bounties
   SET status         = v_new_status,
-      payout_tx_hash = p_tx_hash,
+      payout_tx_hash = v_tx_hash,
       updated_at     = now()
   WHERE id = v_allocation.bounty_id;
 
@@ -241,4 +307,3 @@ REVOKE ALL ON FUNCTION public.submit_allocation_payment(uuid, text, uuid, text, 
 REVOKE ALL ON FUNCTION public.record_allocation_payment(uuid, text, uuid, text, text) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.submit_allocation_payment(uuid, text, uuid, text, text) TO service_role;
 GRANT EXECUTE ON FUNCTION public.record_allocation_payment(uuid, text, uuid, text, text) TO service_role;
-

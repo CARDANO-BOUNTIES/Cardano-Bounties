@@ -16,9 +16,11 @@ type ThemeContextValue = {
 const ThemeContext = createContext<ThemeContextValue | null>(null);
 
 let inMemoryTheme: Theme = "light";
+let hasStorageWriteFailure = false;
 
 function getStoredTheme(): Theme {
   if (typeof window === "undefined") return "light";
+  if (hasStorageWriteFailure) return inMemoryTheme;
 
   try {
     const stored = window.localStorage.getItem(THEME_STORAGE_KEY);
@@ -39,16 +41,22 @@ function getServerTheme(): Theme {
 function subscribeToThemeChange(onStoreChange: () => void) {
   applyTheme(getStoredTheme());
 
+  function handleStorageChange() {
+    hasStorageWriteFailure = false;
+    applyTheme(getStoredTheme());
+    onStoreChange();
+  }
+
   function handleThemeChange() {
     applyTheme(getStoredTheme());
     onStoreChange();
   }
 
-  window.addEventListener("storage", handleThemeChange);
+  window.addEventListener("storage", handleStorageChange);
   window.addEventListener(THEME_CHANGE_EVENT, handleThemeChange);
 
   return () => {
-    window.removeEventListener("storage", handleThemeChange);
+    window.removeEventListener("storage", handleStorageChange);
     window.removeEventListener(THEME_CHANGE_EVENT, handleThemeChange);
   };
 }
@@ -66,8 +74,9 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
       inMemoryTheme = nextTheme;
       try {
         window.localStorage.setItem(THEME_STORAGE_KEY, nextTheme);
+        hasStorageWriteFailure = false;
       } catch {
-        // Ignore storage quota or security errors; keep in-memory state updated
+        hasStorageWriteFailure = true;
       }
       applyTheme(nextTheme);
       window.dispatchEvent(new Event(THEME_CHANGE_EVENT));

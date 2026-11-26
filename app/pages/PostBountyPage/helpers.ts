@@ -1,7 +1,5 @@
 import { authFetch } from "@/lib/api";
 import { getFundingBreakdown, MAX_REWARD_ADA } from "@/lib/bountyContract";
-import { getEscrowLovelace } from "@/lib/cardano/amounts";
-import { LOVELACE_PER_ADA } from "@/lib/bountyContract";
 import type { BountyForm, FieldErrors, CreatedBounty, UploadResponse } from "./types";
 import {
   MIN_TITLE_LENGTH,
@@ -53,12 +51,11 @@ export function getAmountBreakdown(value: string) {
   }
 
   const funding = getFundingBreakdown(parsed);
-  const escrowLovelace = getEscrowLovelace(parsed);
 
   return {
     contributorReward: funding.reward,
     platformFee: funding.platformFee,
-    totalFunding: escrowLovelace / LOVELACE_PER_ADA,
+    totalFunding: funding.totalFunding,
     isValid: true,
   };
 }

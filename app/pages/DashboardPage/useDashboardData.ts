@@ -31,6 +31,18 @@ export function useDashboardData() {
   sessionRef.current = { isAuthenticated, stakeAddress, dashboardRole };
 
   const loadDashboard = useCallback(async () => {
+    const expectedStake = stakeAddress;
+    const expectedRole = dashboardRole;
+    const capturedSession = sessionRef.current;
+
+    if (
+      capturedSession.isAuthenticated !== isAuthenticated ||
+      capturedSession.stakeAddress !== expectedStake ||
+      capturedSession.dashboardRole !== expectedRole
+    ) {
+      return;
+    }
+
     const requestGen = ++requestGenRef.current;
 
     if (!isAuthenticated) {
@@ -38,9 +50,6 @@ export function useDashboardData() {
       setIsLoading(false);
       return;
     }
-
-    const expectedStake = stakeAddress;
-    const expectedRole = dashboardRole;
 
     setIsLoading(true);
     setError("");

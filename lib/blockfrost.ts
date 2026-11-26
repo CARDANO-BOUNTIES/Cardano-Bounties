@@ -67,19 +67,22 @@ async function blockfrostGet<T>(path: string): Promise<{ ok: true; data: T } | {
   return { ok: true, data: (await response.json()) as T };
 }
 
-export async function verifyEscrowPayment({
+export async function verifyOnChainPayment({
   txHash,
-  escrowAddress,
+  recipientAddress,
   expectedLovelace,
+  subject = "Transaction",
 }: {
   txHash: string;
-  escrowAddress: string;
+  recipientAddress: string;
   expectedLovelace: number;
+  subject?: string;
 }): Promise<EscrowVerificationResult> {
+  const normalizedHash = txHash.trim().toLowerCase();
   const [txResult, latestBlockResult, utxosResult] = await Promise.all([
-    blockfrostGet<BlockfrostTx>(`/txs/${txHash}`),
+    blockfrostGet<BlockfrostTx>(`/txs/${normalizedHash}`),
     blockfrostGet<BlockfrostLatestBlock>("/blocks/latest"),
-    blockfrostGet<BlockfrostTxUtxos>(`/txs/${txHash}/utxos`),
+    blockfrostGet<BlockfrostTxUtxos>(`/txs/${normalizedHash}/utxos`),
   ]);
 
   if (!txResult.ok) return txResult;
@@ -96,13 +99,13 @@ export async function verifyEscrowPayment({
   if (confirmations < getMinConfirmations()) {
     return {
       ok: false,
-      error: `Escrow transaction has ${confirmations} confirmation(s); ${getMinConfirmations()} required`,
+      error: `${subject} has ${confirmations} confirmation(s); ${getMinConfirmations()} required`,
       status: 425,
     };
   }
 
   const receivedLovelace = utxosResult.data.outputs
-    .filter((output) => output.address === escrowAddress)
+    .filter((output) => output.address === recipientAddress)
     .reduce((sum, output) => {
       const lovelace = output.amount.find((amount) => amount.unit === "lovelace");
       return sum + Number(lovelace?.quantity || "0");
@@ -111,10 +114,27 @@ export async function verifyEscrowPayment({
   if (receivedLovelace < expectedLovelace) {
     return {
       ok: false,
-      error: `Escrow transaction paid ${receivedLovelace} lovelace; expected at least ${expectedLovelace}`,
+      error: `${subject} paid ${receivedLovelace} lovelace to ${recipientAddress}; expected at least ${expectedLovelace}`,
       status: 400,
     };
   }
 
   return { ok: true, confirmations, receivedLovelace };
+}
+
+export async function verifyEscrowPayment({
+  txHash,
+  escrowAddress,
+  expectedLovelace,
+}: {
+  txHash: string;
+  escrowAddress: string;
+  expectedLovelace: number;
+}): Promise<EscrowVerificationResult> {
+  return verifyOnChainPayment({
+    txHash,
+    recipientAddress: escrowAddress,
+    expectedLovelace,
+    subject: "Escrow transaction",
+  });
 }

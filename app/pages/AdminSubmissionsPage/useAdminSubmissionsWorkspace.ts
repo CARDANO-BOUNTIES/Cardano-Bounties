@@ -184,16 +184,30 @@ export function useAdminSubmissionsWorkspace() {
           : `Submission marked as ${status}.`
       );
 
-      // Optimistic update
+      // Update both all_submissions and pending_submissions in local state
       setData((prev) => {
         if (!prev) return prev;
-        const updatedQueue = prev.queues.pending_submissions?.map((sub) =>
+        const queues = prev.queues as typeof prev.queues & {
+          all_submissions?: typeof prev.queues.pending_submissions;
+        };
+        const updatedAll = queues.all_submissions?.map((sub) =>
           sub.id === selectedItem.id ? { ...sub, status, feedback: adminNote } : sub
         );
-        return { ...prev, queues: { ...prev.queues, pending_submissions: updatedQueue } };
+        const updatedPending = prev.queues.pending_submissions?.filter(
+          (sub) => sub.id !== selectedItem.id
+        );
+        return {
+          ...prev,
+          queues: {
+            ...prev.queues,
+            pending_submissions: updatedPending,
+            ...(updatedAll ? { all_submissions: updatedAll } : {}),
+          },
+        };
       });
 
       handleCloseModal();
+      void loadDashboard();
     } catch (err) {
       toast.error("Action failed", err instanceof Error ? err.message : "Unable to complete action.");
     } finally {
