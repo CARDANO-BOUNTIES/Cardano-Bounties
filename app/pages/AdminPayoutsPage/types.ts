@@ -12,6 +12,7 @@ export type Allocation = {
   rank: number | null;
   status: AllocationStatus;
   transaction_hash: string | null;
+  payout_address?: string | null;
   paid_at: string | null;
   created_at: string;
   users?: { id: string; stake_address?: string | null; display_name?: string | null } | null;

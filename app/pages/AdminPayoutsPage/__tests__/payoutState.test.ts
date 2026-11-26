@@ -11,6 +11,8 @@ const makeAlloc = (overrides: Partial<Allocation>): Allocation => ({
   rank: 1,
   status: "pending",
   transaction_hash: null,
+  paid_at: null,
+  created_at: "2026-11-26T00:00:00Z",
   ...overrides,
 });
 

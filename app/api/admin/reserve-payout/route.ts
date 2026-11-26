@@ -31,7 +31,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     return NextResponse.json({ error: "Allocation not found" }, { status: 404 });
   }
 
-  if (allocation.status === "paid" || allocation.status === "cancelled") {
+  if (allocation.status !== "pending") {
     return NextResponse.json(
       { error: `Allocation cannot be reserved while status is ${allocation.status}` },
       { status: 409 },
@@ -47,7 +47,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
 
   const { data: contributor, error: userError } = await supabaseAdmin
     .from("users")
-    .select("payment_address")
+    .select("payment_address, payment_address_verified_at")
     .eq("id", allocation.contributor_id)
     .maybeSingle();
 
@@ -55,11 +55,11 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     return NextResponse.json({ error: userError.message }, { status: 500 });
   }
 
-  if (!contributor?.payment_address) {
+  if (!contributor?.payment_address || !contributor?.payment_address_verified_at) {
     return NextResponse.json(
       {
         error:
-          "Contributor has no verified payment address. Ask them to sign in with their wallet first.",
+          "Contributor has no verified payment address. Ask them to sign in with their wallet to verify their payout address.",
       },
       { status: 400 },
     );
@@ -73,6 +73,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       updated_at: new Date().toISOString(),
     })
     .eq("id", allocationId)
+    .eq("status", "pending")
     .is("payout_address", null)
     .select("payout_address")
     .maybeSingle();
@@ -88,17 +89,24 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     });
   }
 
-  // Concurrent call already set payout_address; re-read the authoritative stored address
+  // No row was updated: either status changed (e.g. cancelled) or a concurrent request reserved it
   const { data: reloaded } = await supabaseAdmin
     .from("bounty_payout_allocations")
-    .select("payout_address")
+    .select("status, payout_address")
     .eq("id", allocationId)
     .maybeSingle();
 
-  if (!reloaded?.payout_address) {
+  if (!reloaded || reloaded.status !== "pending") {
+    return NextResponse.json(
+      { error: `Allocation is no longer pending (status: ${reloaded?.status ?? "missing"})` },
+      { status: 409 },
+    );
+  }
+
+  if (!reloaded.payout_address) {
     return NextResponse.json(
       { error: "Unable to reserve payout address for allocation" },
-      { status: 500 },
+      { status: 409 },
     );
   }
 

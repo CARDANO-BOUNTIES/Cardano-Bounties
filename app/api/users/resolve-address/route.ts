@@ -25,7 +25,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
 
   const { data: userRow, error } = await supabaseAdmin
     .from("users")
-    .select("payment_address")
+    .select("payment_address, payment_address_verified_at")
     .eq("stake_address", stakeAddress)
     .maybeSingle();
 
@@ -33,7 +33,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
 
-  if (userRow?.payment_address) {
+  if (userRow?.payment_address && userRow?.payment_address_verified_at) {
     return NextResponse.json({
       payment_address: userRow.payment_address,
       source: "db",

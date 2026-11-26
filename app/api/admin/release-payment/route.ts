@@ -61,7 +61,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   if (!targetPayoutAddress) {
     const { data: contributor, error: contributorError } = await supabaseAdmin
       .from("users")
-      .select("payment_address")
+      .select("payment_address, payment_address_verified_at")
       .eq("id", allocation.contributor_id)
       .maybeSingle();
 
@@ -69,7 +69,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       return NextResponse.json({ error: contributorError.message }, { status: 500 });
     }
 
-    if (contributor?.payment_address) {
+    if (contributor?.payment_address && contributor?.payment_address_verified_at) {
       targetPayoutAddress = contributor.payment_address;
     }
   }
