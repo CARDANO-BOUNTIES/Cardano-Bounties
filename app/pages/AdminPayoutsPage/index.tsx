@@ -54,6 +54,7 @@ export function AdminPayoutsPage() {
     resolveError,
     isSubmitting,
     isExecutingOnChain,
+    executionStep,
     hasUnrecordedOnChainHash,
     hasReservedAttempt,
     clearReservedAttempt,
@@ -233,6 +234,7 @@ export function AdminPayoutsPage() {
           resolveError={resolveError}
           isSubmitting={isSubmitting}
           isExecutingOnChain={isExecutingOnChain}
+          executionStep={executionStep}
           hasUnrecordedOnChainHash={hasUnrecordedOnChainHash}
           hasReservedAttempt={hasReservedAttempt}
           clearReservedAttempt={clearReservedAttempt}

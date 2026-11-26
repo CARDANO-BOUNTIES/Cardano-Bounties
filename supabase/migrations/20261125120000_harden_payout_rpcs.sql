@@ -4,6 +4,14 @@
 -- Idempotency, Concurrent Confirmation Locking, and Duplicate Tx Prevention
 -- ============================================================
 
+-- Ensure payout tracking columns exist even if earlier tracking migration was not applied
+ALTER TABLE public.bounty_payout_allocations
+  ADD COLUMN IF NOT EXISTS payout_address text,
+  ADD COLUMN IF NOT EXISTS payout_address_source text,
+  ADD COLUMN IF NOT EXISTS payout_submitted_at timestamptz,
+  ADD COLUMN IF NOT EXISTS payout_confirmed_at timestamptz,
+  ADD COLUMN IF NOT EXISTS payout_error text;
+
 -- Track authenticated wallet verification of users.payment_address.
 -- Legacy rows written by the old unauthenticated nonce endpoint remain NULL
 -- until the contributor signs in again through /api/auth/verify.

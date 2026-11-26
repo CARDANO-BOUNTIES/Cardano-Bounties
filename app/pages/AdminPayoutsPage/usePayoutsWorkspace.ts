@@ -81,6 +81,7 @@ export function usePayoutsWorkspace() {
   const [resolveError, setResolveError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isExecutingOnChain, setIsExecutingOnChain] = useState(false);
+  const [executionStep, setExecutionStep] = useState("");
   const [payoutAttempts, setPayoutAttempts] = useState<Record<string, PayoutAttemptRecord>>(
     () => readPayoutAttemptsFromStorage(),
   );
@@ -725,25 +726,53 @@ export function usePayoutsWorkspace() {
       setTxHash(newTxHash);
       toast.success("Transaction submitted", `Tx: ${shortId(newTxHash)}`);
 
-      try {
-        const res = await authFetch("/api/admin/release-payment", {
-          method: "POST",
-          body: JSON.stringify({
-            allocation_id: selectedAlloc.id,
-            transaction_hash: newTxHash,
-          }),
-        });
-        const payload = await res.json().catch(() => ({}));
-        if (!res.ok) {
-          toast.error("Warning", "On-chain tx submitted but backend recording failed. Click 'Record Manual Payout' to save it.");
-        } else {
-          clearPayoutAttempt(selectedAlloc.id);
-          toast.success("Payout complete", "Allocation recorded as paid.");
-          markAllocPaid(selectedAlloc.id, newTxHash, payload.bounty_status);
-          resetModalState();
+      const maxAttempts = 10;
+      const retryDelayMs = 6000;
+      let recorded = false;
+      let lastErrorMsg = "";
+
+      for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+        setExecutionStep(
+          attempt === 1
+            ? "Verifying transaction on-chain..."
+            : `Waiting for Blockfrost confirmation... (${attempt}/${maxAttempts})`,
+        );
+        try {
+          const res = await authFetch("/api/admin/release-payment", {
+            method: "POST",
+            body: JSON.stringify({
+              allocation_id: selectedAlloc.id,
+              transaction_hash: newTxHash,
+            }),
+          });
+          const payload = await res.json().catch(() => ({}));
+          if (res.ok) {
+            clearPayoutAttempt(selectedAlloc.id);
+            toast.success("Payout complete", "Allocation recorded as paid.");
+            markAllocPaid(selectedAlloc.id, newTxHash, payload.bounty_status);
+            resetModalState();
+            recorded = true;
+            break;
+          }
+
+          lastErrorMsg = payload.error || "Backend recording failed.";
+          if (res.status !== 425) {
+            break;
+          }
+        } catch {
+          lastErrorMsg = "Network error while recording payout.";
         }
-      } catch {
-        toast.error("Warning", "On-chain tx submitted but backend recording failed due to a network error. Click 'Record Manual Payout' to save it.");
+
+        if (attempt < maxAttempts) {
+          await new Promise((resolve) => window.setTimeout(resolve, retryDelayMs));
+        }
+      }
+
+      if (!recorded) {
+        toast.error(
+          "Confirmation still pending",
+          `${lastErrorMsg} Click 'Record Manual Payout' in a few seconds to finish recording.`,
+        );
       }
     } catch (err) {
       if (!txSubmitted) {
@@ -753,6 +782,7 @@ export function usePayoutsWorkspace() {
       toast.error("Execution failed", err instanceof Error ? err.message : "Could not execute on-chain payout.");
     } finally {
       setIsExecutingOnChain(false);
+      setExecutionStep("");
     }
   };
 
@@ -801,6 +831,7 @@ export function usePayoutsWorkspace() {
     resolveError,
     isSubmitting,
     isExecutingOnChain,
+    executionStep,
     hasUnrecordedOnChainHash: Boolean(selectedAlloc && payoutAttempts[selectedAlloc.id]?.txHash),
     hasReservedAttempt: Boolean(
       selectedAlloc &&

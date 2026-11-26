@@ -21,6 +21,7 @@ interface PaymentModalProps {
   resolveError: string | null;
   isSubmitting: boolean;
   isExecutingOnChain: boolean;
+  executionStep?: string;
   hasUnrecordedOnChainHash?: boolean;
   hasReservedAttempt?: boolean;
   clearReservedAttempt?: () => void;
@@ -40,6 +41,7 @@ export function PaymentModal({
   resolveError,
   isSubmitting,
   isExecutingOnChain,
+  executionStep = "",
   hasUnrecordedOnChainHash = false,
   hasReservedAttempt = false,
   clearReservedAttempt,
@@ -129,6 +131,11 @@ export function PaymentModal({
               value={txHash}
               onChange={(e) => setTxHash(e.target.value)}
             />
+            {executionStep && (
+              <p style={{ marginTop: 8, fontSize: 12, color: "var(--muted)" }} role="status">
+                {executionStep}
+              </p>
+            )}
           </div>
         </div>
 
