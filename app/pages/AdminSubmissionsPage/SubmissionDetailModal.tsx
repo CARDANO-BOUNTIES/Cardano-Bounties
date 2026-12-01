@@ -6,7 +6,7 @@ import {
   formatAda,
   formatLovelaceAsAda,
   normalizeStatus,
-  formatDate,
+  formatUtcDate,
   formatDateTime,
   shortId,
 } from "@/lib/formatters";
@@ -64,20 +64,38 @@ export function SubmissionDetailModal({
     return getAvailablePrizeSlots(selectedBounty, allocations);
   }, [selectedBounty, allocations]);
 
+  const isMultiWinner = Boolean(
+    selectedBounty?.payout_type && selectedBounty.payout_type !== "single",
+  );
+  const allSlotsAssigned =
+    isMultiWinner &&
+    availableSlots.length > 0 &&
+    availableSlots.every((s) => !s.isAvailable);
+
   const [selectedRank, setSelectedRank] = useState<number | null>(null);
 
   useEffect(() => {
-    if (selectedBounty?.payout_type === "single" || !selectedBounty?.payout_type) {
+    if (!isMultiWinner) {
       setSelectedRank(1);
+      return;
+    }
+    const posterRecommendedSlot =
+      selectedItem.poster_recommended_rank != null
+        ? availableSlots.find(
+            (s) => s.rank === selectedItem.poster_recommended_rank && s.isAvailable,
+          )
+        : undefined;
+    if (posterRecommendedSlot) {
+      setSelectedRank(posterRecommendedSlot.rank);
       return;
     }
     const firstAvailable = availableSlots.find((s) => s.isAvailable);
     if (firstAvailable) {
       setSelectedRank(firstAvailable.rank);
-    } else if (availableSlots.length > 0) {
-      setSelectedRank(availableSlots[0].rank);
+    } else {
+      setSelectedRank(null);
     }
-  }, [selectedBounty, availableSlots]);
+  }, [isMultiWinner, availableSlots, selectedItem.poster_recommended_rank]);
 
   const activeSlot = availableSlots.find((s) => s.rank === selectedRank);
   const thisSubmissionAlloc = allocations.find(
@@ -130,6 +148,54 @@ export function SubmissionDetailModal({
             </div>
           </div>
 
+          <div className={styles.contentSection}>
+            <div className={styles.contentBlock} style={{ display: "flex", gap: 0 }}>
+              <div style={{ flex: 1 }}>
+                <div className={styles.contentLabel}>Submitted</div>
+                <div className={styles.contentValue}>{formatDateTime(selectedItem.submitted_at)}</div>
+              </div>
+              {(() => {
+                const b = selectedBounty;
+                if (!b) return null;
+                return (
+                  <div style={{ flex: 1, borderLeft: "1px solid var(--line)", paddingLeft: 16 }}>
+                    <div className={styles.contentLabel}>Competing submissions</div>
+                    <div className={styles.contentValue}>
+                      {b.submission_count} total
+                      {(b.approved_count ?? 0) > 0 && <span style={{ marginLeft: 8, color: "var(--status-success-text)" }}>· {b.approved_count} approved</span>}
+                    </div>
+                  </div>
+                );
+              })()}
+            </div>
+            <div className={styles.contentBlock}>
+              <div className={styles.contentLabel}>Contributor note</div>
+              <div className={styles.contentValue}>
+                <ContentWithLinks content={selectedItem.content} linkClassName={styles.contentLink} />
+              </div>
+            </div>
+            <div className={styles.contentBlock}>
+              <div className={styles.posterReviewHeader}>
+                <div>
+                  <div className={styles.contentLabel}>Poster recommendation</div>
+                  <div className={styles.contentValue}>
+                    {normalizeStatus(selectedItem.poster_review_status || "Pending")}
+                    {selectedItem.poster_recommended_rank != null && (
+                      <span style={{ marginLeft: 8, color: "var(--blue)", fontWeight: 650 }}>
+                        · {getRankMedal(selectedItem.poster_recommended_rank)}{" "}
+                        {getRankPlacementLabel(selectedItem.poster_recommended_rank)}
+                      </span>
+                    )}
+                  </div>
+                </div>
+                <span>{formatDateTime(selectedItem.poster_reviewed_at)}</span>
+              </div>
+              <div className={`${styles.contentValue} ${!selectedItem.poster_feedback ? styles.missingValue : ""}`}>
+                {selectedItem.poster_feedback || "No poster feedback was provided."}
+              </div>
+            </div>
+          </div>
+
           <section className={styles.contextPanel} aria-label="Bounty context for submission review">
             <button
               type="button"
@@ -168,7 +234,7 @@ export function SubmissionDetailModal({
                   </div>
                   <div>
                     <span>Deadline</span>
-                    <strong>{formatDate(selectedBounty?.deadline)}</strong>
+                    <strong>{formatUtcDate(selectedBounty?.deadline)}</strong>
                   </div>
                   <div>
                     <span>Payout rule</span>
@@ -221,46 +287,6 @@ export function SubmissionDetailModal({
             )}
           </section>
 
-          <div className={styles.contentSection}>
-            <div className={styles.contentBlock} style={{ display: "flex", gap: 0 }}>
-              <div style={{ flex: 1 }}>
-                <div className={styles.contentLabel}>Submitted</div>
-                <div className={styles.contentValue}>{formatDateTime(selectedItem.submitted_at)}</div>
-              </div>
-              {(() => {
-                const b = selectedBounty;
-                if (!b) return null;
-                return (
-                  <div style={{ flex: 1, borderLeft: "1px solid var(--line)", paddingLeft: 16 }}>
-                    <div className={styles.contentLabel}>Competing submissions</div>
-                    <div className={styles.contentValue}>
-                      {b.submission_count} total
-                      {(b.approved_count ?? 0) > 0 && <span style={{ marginLeft: 8, color: "var(--status-success-text)" }}>· {b.approved_count} approved</span>}
-                    </div>
-                  </div>
-                );
-              })()}
-            </div>
-            <div className={styles.contentBlock}>
-              <div className={styles.contentLabel}>Contributor note</div>
-              <div className={styles.contentValue}>
-                <ContentWithLinks content={selectedItem.content} linkClassName={styles.contentLink} />
-              </div>
-            </div>
-            <div className={styles.contentBlock}>
-              <div className={styles.posterReviewHeader}>
-                <div>
-                  <div className={styles.contentLabel}>Poster recommendation</div>
-                  <div className={styles.contentValue}>{normalizeStatus(selectedItem.poster_review_status || "Pending")}</div>
-                </div>
-                <span>{formatDateTime(selectedItem.poster_reviewed_at)}</span>
-              </div>
-              <div className={`${styles.contentValue} ${!selectedItem.poster_feedback ? styles.missingValue : ""}`}>
-                {selectedItem.poster_feedback || "No poster feedback was provided."}
-              </div>
-            </div>
-          </div>
-
           {selectedItem.status.toLowerCase() === "pending" && (
             <div className={styles.allocationSection}>
               <div className={styles.allocationSectionTitle}>
@@ -268,7 +294,9 @@ export function SubmissionDetailModal({
                 <span className={styles.modalMetaPill}>{getPayoutTypeLabel(selectedBounty?.payout_type)}</span>
               </div>
               <p className={styles.allocationSectionDesc}>
-                Select the placement for this submission. The exact prize in ADA will be locked in for payout.
+                {allSlotsAssigned
+                  ? "All prize slots for this bounty have already been assigned. You can reject this submission or review existing allocations first."
+                  : "Select the placement for this submission. The exact prize in ADA will be locked in for payout."}
               </p>
 
               {selectedBounty?.payout_type === "single" || !selectedBounty?.payout_type ? (
@@ -387,7 +415,7 @@ export function SubmissionDetailModal({
               <button
                 type="button"
                 className={styles.approveBtn}
-                disabled={isSubmitting || isLoadingAllocations}
+                disabled={isSubmitting || isLoadingAllocations || (isMultiWinner && selectedRank === null)}
                 onClick={() => void onRunAction("approved", selectedRank, activeSlot?.amount_lovelace)}
               >
                 {isSubmitting ? (

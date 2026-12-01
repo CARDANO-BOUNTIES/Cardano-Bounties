@@ -16,6 +16,7 @@ import { ModalNavControls } from "@/components/shared/ModalNavControls";
 import { useItemNavigation } from "@/hooks/useItemNavigation";
 import { DataTable, type ColumnDef } from "@/components/shared/DataTable";
 import { TableActionChevron } from "@/components/shared/TableActionChevron";
+import { AdminMessageModal } from "@/components/admin/AdminMessageModal";
 
 type DashboardResponse = {
   queues: {
@@ -47,6 +48,7 @@ export function AdminHuntersPage() {
   const [sortDesc, setSortDesc] = useState(true);
   
   const [selectedHunterKey, setSelectedHunterKey] = useState<string | null>(null);
+  const [messageTarget, setMessageTarget] = useState<{ id: string; label: string } | null>(null);
 
   const loadDashboard = useCallback(async () => {
     setIsLoading(true);
@@ -336,12 +338,51 @@ export function AdminHuntersPage() {
               <button type="button" className={styles.rejectBtn} disabled>
                 Suspend Account
               </button>
-              <button type="button" className={styles.approveBtn} disabled>
+              <button
+                type="button"
+                className={styles.approveBtn}
+                onClick={() =>
+                  setMessageTarget({
+                    id: selectedItem.wallet,
+                    label: shortId(selectedItem.wallet),
+                  })
+                }
+              >
                 Message Hunter
               </button>
             </div>
           </div>
         </div>
+      )}
+
+      {messageTarget && (
+        <AdminMessageModal
+          recipientId={messageTarget.id}
+          recipientLabel={messageTarget.label}
+          actionPath="/dashboard/contributions"
+          ctaLabel="Open Contributions"
+          presets={[
+            {
+              label: "Connect Wallet for Payout",
+              subject: "Action required: Connect your wallet to receive your payout",
+              message:
+                "Your bounty payout is ready, but we cannot resolve a payment address for your stake key yet. Please connect your Cardano wallet on Cardano Bounties so we can release your funds.",
+              actionPath: "/dashboard/contributions",
+              ctaLabel: "Connect Wallet",
+              urgent: true,
+            },
+            {
+              label: "Submission Follow-up",
+              subject: "Follow-up on your Cardano Bounties submission",
+              message:
+                "An administrator would like to follow up with you regarding your recent submission on Cardano Bounties.",
+              actionPath: "/dashboard/contributions",
+              ctaLabel: "View Submissions",
+              urgent: false,
+            },
+          ]}
+          onClose={() => setMessageTarget(null)}
+        />
       )}
     </div>
   );

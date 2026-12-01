@@ -36,6 +36,8 @@ export function AdminPayoutsPage() {
     // Actions & loading states
     reviewingBountyId,
     startReview,
+    reopeningBountyId,
+    reopenBounty,
     allocatingSubmissionId,
     createAllocation,
     finalizingBountyId,
@@ -201,6 +203,8 @@ export function AdminPayoutsPage() {
             toggleExpand={toggleExpand}
             reviewingBountyId={reviewingBountyId}
             startReview={startReview}
+            reopeningBountyId={reopeningBountyId}
+            reopenBounty={reopenBounty}
             editingAllocationId={editingAllocationId}
             setEditingAllocationId={setEditingAllocationId}
             editDraft={editDraft}

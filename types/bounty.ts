@@ -56,6 +56,9 @@ export type UserProfile = {
   display_name?: string | null;
   role?: string | null;
   bio?: string | null;
+  email?: string | null;
+  email_verified_at?: string | null;
+  email_notifications_enabled?: boolean | null;
 };
 
 /** A bounty record as returned by the API (public or admin endpoints). */
@@ -113,6 +116,7 @@ export type Submission = {
   // Poster review fields
   poster_review_status?: string | null;
   poster_feedback?: string | null;
+  poster_recommended_rank?: number | null;
   poster_reviewed_at?: string | null;
   // Timestamps
   submitted_at?: string | null;

@@ -59,9 +59,9 @@ export const MAX_TITLE_LENGTH = 120;
 export const MIN_TYPE_LENGTH = 3;
 export const MAX_TYPE_LENGTH = 80;
 export const MIN_DESCRIPTION_LENGTH = 40;
-export const MAX_DESCRIPTION_LENGTH = 2000;
+export const MAX_DESCRIPTION_LENGTH = 20_000;
 export const MIN_INSTRUCTIONS_LENGTH = 20;
-export const MAX_INSTRUCTIONS_LENGTH = 2000;
+export const MAX_INSTRUCTIONS_LENGTH = 20_000;
 export const MAX_PROJECT_NAME_LENGTH = 120;
 
 const TX_HASH_PATTERN = /^[0-9a-f]{64}$/i;

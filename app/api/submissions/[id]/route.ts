@@ -167,18 +167,6 @@ export async function PATCH(
 
   // Position and prize allocation on approval
   if (status === SUBMISSION_STATUS.Approved && bounty && adminId && finalAmountLovelace && finalAmountLovelace > 0) {
-    // The allocation RPCs accept only in_review bounties, so move an Open bounty first
-    if (bounty.status === BOUNTY_STATUS.Open) {
-      await supabaseAdmin
-        .from("bounties")
-        .update({
-          status: BOUNTY_STATUS.InReview,
-          updated_at: new Date().toISOString(),
-        })
-        .eq("id", bounty.id)
-        .eq("status", BOUNTY_STATUS.Open);
-    }
-
     // Check if allocation already exists for this submission
     const { data: existingAlloc } = await supabaseAdmin
       .from("bounty_payout_allocations")
@@ -246,6 +234,31 @@ export async function PATCH(
         { error: allocationResult.error || "Failed to allocate prize for approved submission", allocation: allocationResult },
         { status: 409 },
       );
+    }
+
+    // Slot-aware auto-close: keep multi-winner bounties open until all winner slots are filled
+    if (bounty.status === BOUNTY_STATUS.Open) {
+      const maxWinners =
+        bounty.payout_type === "single" || !bounty.payout_type
+          ? 1
+          : Math.max(1, Number(bounty.max_winners ?? 1));
+
+      const { count: activeAllocationCount } = await supabaseAdmin
+        .from("bounty_payout_allocations")
+        .select("id", { count: "exact", head: true })
+        .eq("bounty_id", bounty.id)
+        .neq("status", "cancelled");
+
+      if ((activeAllocationCount ?? 0) >= maxWinners) {
+        await supabaseAdmin
+          .from("bounties")
+          .update({
+            status: BOUNTY_STATUS.InReview,
+            updated_at: new Date().toISOString(),
+          })
+          .eq("id", bounty.id)
+          .eq("status", BOUNTY_STATUS.Open);
+      }
     }
   }
 

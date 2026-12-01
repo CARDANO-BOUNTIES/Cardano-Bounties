@@ -64,6 +64,7 @@ export function usePayoutsWorkspace() {
   const [sortCol, setSortCol] = useState<"title" | "status">("status");
   const [sortDesc, setSortDesc] = useState(true);
   const [reviewingBountyId, setReviewingBountyId] = useState<string | null>(null);
+  const [reopeningBountyId, setReopeningBountyId] = useState<string | null>(null);
   const [allocationDrafts, setAllocationDrafts] = useState<Record<string, AllocationDraft>>({});
   const [allocatingSubmissionId, setAllocatingSubmissionId] = useState<string | null>(null);
   const [finalizingBountyId, setFinalizingBountyId] = useState<string | null>(null);
@@ -259,6 +260,38 @@ export function usePayoutsWorkspace() {
       toast.error("Action failed", err instanceof Error ? err.message : "Unable to start review.");
     } finally {
       setReviewingBountyId(null);
+    }
+  };
+
+  const reopenBounty = async (bounty: Bounty) => {
+    setReopeningBountyId(bounty.id);
+    try {
+      const res = await authFetch(`/api/admin/bounties/${bounty.id}/reopen`, {
+        method: "POST",
+        headers: { Accept: "application/json" },
+      });
+      const payload = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(payload.error || "Unable to reopen bounty.");
+
+      toast.success("Bounty reopened", "The bounty is open to new submissions again.");
+      setData((prev) => {
+        if (!prev) return prev;
+        const updateBountyList = (list: Bounty[] | undefined) =>
+          (list ?? []).map((item) => item.id === bounty.id ? { ...item, status: "open" } : item);
+
+        return {
+          ...prev,
+          queues: {
+            ...prev.queues,
+            bounties: updateBountyList(prev.queues.bounties),
+            in_review_bounties: (prev.queues.in_review_bounties ?? []).filter((item) => item.id !== bounty.id),
+          },
+        };
+      });
+    } catch (err) {
+      toast.error("Action failed", err instanceof Error ? err.message : "Unable to reopen bounty.");
+    } finally {
+      setReopeningBountyId(null);
     }
   };
 
@@ -813,6 +846,8 @@ export function usePayoutsWorkspace() {
     // Actions & loading states
     reviewingBountyId,
     startReview,
+    reopeningBountyId,
+    reopenBounty,
     allocatingSubmissionId,
     createAllocation,
     finalizingBountyId,

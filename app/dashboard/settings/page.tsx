@@ -10,16 +10,26 @@ export default function SettingsPage() {
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [displayName, setDisplayName] = useState("");
   const [bio, setBio] = useState("");
+  const [email, setEmail] = useState("");
+  const [emailNotificationsEnabled, setEmailNotificationsEnabled] = useState(true);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [successMsg, setSuccessMsg] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
 
   useEffect(() => {
+    if (typeof window !== "undefined") {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("email_verified") === "1") {
+        setSuccessMsg("Your notification email has been verified.");
+      } else if (params.get("email_error")) {
+        setErrorMsg("Email verification link is invalid or expired. Save your email again to resend.");
+      }
+    }
+
     async function fetchProfile() {
       try {
         setLoading(true);
-        setErrorMsg("");
         const res = await authFetch("/api/users/profile");
         if (!res.ok) {
           throw new Error("Failed to load profile settings.");
@@ -28,6 +38,8 @@ export default function SettingsPage() {
         setProfile(data);
         setDisplayName(data.display_name || "");
         setBio(data.bio || "");
+        setEmail(data.email || "");
+        setEmailNotificationsEnabled(data.email_notifications_enabled !== false);
       } catch (err) {
         setErrorMsg(err instanceof Error ? err.message : "An error occurred.");
       } finally {
@@ -46,7 +58,12 @@ export default function SettingsPage() {
     try {
       const res = await authFetch("/api/users/profile", {
         method: "PUT",
-        body: JSON.stringify({ display_name: displayName, bio }),
+        body: JSON.stringify({
+          display_name: displayName,
+          bio,
+          email,
+          email_notifications_enabled: emailNotificationsEnabled,
+        }),
       });
 
       const data = await res.json();
@@ -55,7 +72,11 @@ export default function SettingsPage() {
       }
 
       setProfile(data as UserProfile);
-      setSuccessMsg("Profile settings updated successfully.");
+      setSuccessMsg(
+        data.verification_sent
+          ? "Settings saved. Check your inbox for a verification link."
+          : "Profile settings updated successfully.",
+      );
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "An error occurred.");
     } finally {
@@ -117,6 +138,45 @@ export default function SettingsPage() {
                 maxLength={500}
                 disabled={saving}
               />
+            </div>
+
+            <div className={styles.formGroup}>
+              <label htmlFor="notification_email">
+                Notification Email{" "}
+                {profile?.email && (
+                  <span
+                    style={{
+                      marginLeft: 6,
+                      fontSize: 11,
+                      fontWeight: 600,
+                      color: profile.email_verified_at ? "var(--status-success-text)" : "var(--status-warning-text)",
+                    }}
+                  >
+                    {profile.email_verified_at ? "✓ Verified" : "Pending verification"}
+                  </span>
+                )}
+              </label>
+              <input
+                id="notification_email"
+                type="email"
+                placeholder="you@example.com (optional — for payout & review alerts)"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                maxLength={254}
+                disabled={saving}
+              />
+            </div>
+
+            <div className={styles.formGroup}>
+              <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
+                <input
+                  type="checkbox"
+                  checked={emailNotificationsEnabled}
+                  onChange={(e) => setEmailNotificationsEnabled(e.target.checked)}
+                  disabled={saving}
+                />
+                <span>Receive email notifications for bounty reviews, submissions, and payouts</span>
+              </label>
             </div>
 
             <div className={styles.actions}>

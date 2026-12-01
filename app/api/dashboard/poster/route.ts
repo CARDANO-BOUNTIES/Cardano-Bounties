@@ -22,6 +22,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
           feedback,
           poster_review_status,
           poster_feedback,
+          poster_recommended_rank,
           created_at:submitted_at,
           submitted_at,
           reviewed_at,

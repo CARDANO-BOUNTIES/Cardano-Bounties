@@ -1,11 +1,13 @@
 "use client";
 
+import { useState } from "react";
 import { Shimmer } from "@/components/dashboard/ShimmerLoaders";
 import { shortId } from "@/lib/formatters";
 import { CopyIconButton } from "@/components/shared/CopyIconButton";
 import { StatusPill } from "@/components/shared/StatusPill";
 import { InitialsAvatar } from "@/components/shared/InitialsAvatar";
 import { ModalCloseButton } from "@/components/shared/ModalCloseButton";
+import { AdminMessageModal } from "@/components/admin/AdminMessageModal";
 import styles from "../AdminQueue.module.css";
 import type { Allocation, Bounty } from "./types";
 import { formatAda, getHandle, rankLabel } from "./types";
@@ -50,6 +52,7 @@ export function PaymentModal({
   executeOnChainPayout,
 }: PaymentModalProps) {
   const handle = getHandle(selectedAlloc);
+  const [showMessageModal, setShowMessageModal] = useState(false);
 
   return (
     <div
@@ -101,9 +104,30 @@ export function PaymentModal({
                     )}
                   </div>
                 ) : resolveError ? (
-                  <span style={{ color: "#dc2626", fontSize: 11, fontWeight: 500 }}>
-                    ⚠️ {resolveError}
-                  </span>
+                  <div style={{ display: "flex", flexDirection: "column", gap: "8px", alignItems: "flex-start" }}>
+                    <span style={{ color: "#dc2626", fontSize: 11, fontWeight: 500 }}>
+                      ⚠️ {resolveError}
+                    </span>
+                    {selectedAlloc.contributor_id && (
+                      <button
+                        type="button"
+                        onClick={() => setShowMessageModal(true)}
+                        style={{
+                          padding: "6px 12px",
+                          fontSize: 12,
+                          fontWeight: 600,
+                          borderRadius: 8,
+                          border: "1px solid var(--blue)",
+                          background: "rgba(1, 81, 194, 0.08)",
+                          color: "var(--blue)",
+                          cursor: "pointer",
+                          fontFamily: "inherit",
+                        }}
+                      >
+                        Message Winner to Connect Wallet
+                      </button>
+                    )}
+                  </div>
                 ) : (
                   <span style={{ color: "var(--muted)", fontStyle: "italic" }}>No payment address resolved</span>
                 )}
@@ -158,6 +182,20 @@ export function PaymentModal({
           </button>
         </div>
       </div>
+
+      {showMessageModal && selectedAlloc.contributor_id && (
+        <AdminMessageModal
+          recipientId={selectedAlloc.contributor_id}
+          recipientLabel={handle}
+          relatedId={selectedBounty.id}
+          actionPath="/dashboard/contributions"
+          ctaLabel="Connect Wallet"
+          defaultUrgent={true}
+          defaultSubject="Action required: Connect your wallet to receive your bounty payout"
+          defaultMessage={`Hi ${handle},\n\nYour submission for "${selectedBounty.title}" was approved for ${formatAda(selectedAlloc.amount_lovelace)}, but we cannot resolve a payment address for your stake key yet.\n\nPlease connect your Cardano wallet on Cardano Bounties so we can release your payout.`}
+          onClose={() => setShowMessageModal(false)}
+        />
+      )}
     </div>
   );
 }

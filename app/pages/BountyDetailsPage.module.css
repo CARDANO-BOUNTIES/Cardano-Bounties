@@ -1155,3 +1155,152 @@
     min-height: 44px;
   }
 }
+
+/* ---------------------------------------------------------------------------
+ * Prize Breakdown Table (Multi-Winner Bounties)
+ * --------------------------------------------------------------------------- */
+.prizeSection {
+  padding: 28px 0 0;
+}
+
+.prizeCard {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-soft);
+  overflow: hidden;
+}
+
+.prizeCardHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 18px 22px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-subtle);
+}
+
+.prizeEyebrow {
+  display: block;
+  color: var(--blue);
+  font-size: 11px;
+  font-weight: 750;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.prizeCardHeader h2 {
+  margin: 4px 0 0;
+  color: var(--text-strong);
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.prizeSummaryMeta {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.prizeSummaryMeta span {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.prizeSummaryMeta strong {
+  color: var(--text-strong);
+  font-size: 16px;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+}
+
+.prizeTableWrap {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.prizeTable {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+}
+
+.prizeTable thead th {
+  padding: 12px 22px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-surface);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 750;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.prizeTable tbody td {
+  padding: 13px 22px;
+  border-bottom: 1px solid var(--line-soft);
+  color: var(--text-primary);
+  font-size: 13px;
+  vertical-align: middle;
+}
+
+.prizeTable tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.prizeTable tbody tr:hover {
+  background: var(--bg-subtle);
+}
+
+.prizeRankCell {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.prizeRankBadge {
+  min-width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--line);
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.prizeRankCell strong {
+  color: var(--text-strong);
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.prizeSharePill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--blue-soft);
+  color: var(--blue);
+  font-size: 12px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.prizeAlignRight {
+  text-align: right;
+}
+
+.prizeAmountValue {
+  color: var(--text-strong);
+  font-size: 14px;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}

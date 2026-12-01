@@ -15,6 +15,8 @@ interface BountyPayoutRowProps {
   toggleExpand: (bounty: Bounty) => Promise<void>;
   reviewingBountyId: string | null;
   startReview: (bounty: Bounty) => Promise<void>;
+  reopeningBountyId: string | null;
+  reopenBounty: (bounty: Bounty) => Promise<void>;
   editingAllocationId: string | null;
   setEditingAllocationId: (id: string | null) => void;
   editDraft: AllocationDraft;
@@ -43,6 +45,8 @@ export function BountyPayoutRow({
   toggleExpand,
   reviewingBountyId,
   startReview,
+  reopeningBountyId,
+  reopenBounty,
   editingAllocationId,
   setEditingAllocationId,
   editDraft,
@@ -140,6 +144,19 @@ export function BountyPayoutRow({
               }}
             >
               {reviewingBountyId === bounty.id ? "Starting..." : "Start review"}
+            </button>
+          ) : bounty.status === "in_review" && !bounty.winners_finalized ? (
+            <button
+              type="button"
+              className={styles.rejectBtn}
+              disabled={reopeningBountyId === bounty.id}
+              style={{ marginLeft: 8, padding: "4px 12px", fontSize: 11, minHeight: "auto" }}
+              onClick={(event) => {
+                event.stopPropagation();
+                void reopenBounty(bounty);
+              }}
+            >
+              {reopeningBountyId === bounty.id ? "Reopening..." : "Reopen"}
             </button>
           ) : null}
         </td>
