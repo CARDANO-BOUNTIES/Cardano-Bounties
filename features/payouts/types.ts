@@ -8,7 +8,7 @@ export type PayoutStage =
   | "needs_attention"
   | "completed";
 
-export type AdminPayoutAllocation = PayoutAllocation & {
+export type AdminPayoutAllocation = Omit<PayoutAllocation, "amount_lovelace" | "submissions"> & {
   amount_lovelace: number | string;
   payout_address?: string | null;
   payout_address_source?: string | null;

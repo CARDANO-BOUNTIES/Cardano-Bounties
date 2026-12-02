@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { createPortal } from "react-dom";
 import type { Notification } from "@/hooks/useNotifications";
 import { formatRelativeTime } from "@/lib/formatters";
@@ -10,11 +11,28 @@ import styles from "./NotificationPanel.module.css";
 const typeIcons: Record<string, string> = {
   submission_approved: "✅",
   submission_rejected: "❌",
+  submission_not_selected: "ℹ️",
+  submission_changes_requested: "📝",
+  poster_review_submitted: "👍",
   bounty_approved: "🟢",
   bounty_rejected: "🔴",
+  bounty_awaiting_review: "🛡️",
   new_submission: "📬",
   payment_released: "💸",
+  announcement: "📢",
+  bounty_expiring_soon: "⏳",
+  bounty_expired: "⌛",
+  bounty_auto_reviewed: "🔍",
 };
+
+function getNotificationHref(notification: Notification): string | null {
+  if (notification.type === "poster_review_submitted") return "/dashboard/submissions";
+  if (notification.type === "bounty_awaiting_review") return "/dashboard";
+  if (notification.related_id && notification.type !== "announcement") {
+    return `/bounties/${notification.related_id}`;
+  }
+  return null;
+}
 
 type Props = {
   notifications: Notification[];
@@ -107,6 +125,26 @@ export function NotificationPanel({
                 <span className={styles.detailTime}>{formatRelativeTime(selected.created_at)}</span>
               </div>
               <p className={styles.detailMessage}>{selected.message}</p>
+              {(() => {
+                const href = getNotificationHref(selected);
+                if (!href) return null;
+                return (
+                  <Link
+                    href={href}
+                    onClick={onClose}
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      marginTop: 14,
+                      color: "var(--blue)",
+                      fontSize: 13,
+                      fontWeight: 650,
+                    }}
+                  >
+                    Open related page →
+                  </Link>
+                );
+              })()}
             </div>
           ) : notifications.length === 0 ? (
             <div className={styles.emptyState}>

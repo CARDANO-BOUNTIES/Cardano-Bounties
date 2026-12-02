@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { SUBMISSION_STATUS, BOUNTY_STATUS } from "@/lib/bountyContract";
 import { supabaseAdmin } from "@/lib/supabase";
 import { createNotification } from "@/lib/notifications";
-import { getPrizeSlotAmount, getRankPlacementLabel } from "@/lib/bountyHelpers";
+import { getBountyPrizeSlots, getPrizeSlotAmount, getRankPlacementLabel } from "@/lib/bountyHelpers";
 import type { Bounty } from "@/types/bounty";
 
 export async function GET(
@@ -94,18 +94,48 @@ export async function PATCH(
   const rawBounty = submission.bounties;
   const bounty = (Array.isArray(rawBounty) ? rawBounty[0] : rawBounty) as Bounty | null;
 
-  // On approval, automatically move bounty to in_review if it was open
-  if (status === SUBMISSION_STATUS.Approved && bounty && bounty.status === BOUNTY_STATUS.Open) {
-    await supabaseAdmin
-      .from("bounties")
-      .update({
-        status: BOUNTY_STATUS.InReview,
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", bounty.id);
+  let finalRank: number | null = null;
+  let finalAmountLovelace: number | null = null;
+
+  if (status === SUBMISSION_STATUS.Approved) {
+    if (!bounty || !adminId) {
+      return NextResponse.json(
+        { error: "Bounty context and admin identity are required to approve a submission" },
+        { status: 400 },
+      );
+    }
+
+    const validSlots = getBountyPrizeSlots(bounty);
+
+    if (typeof body.rank === "number" && Number.isInteger(body.rank) && body.rank >= 1) {
+      finalRank = body.rank;
+    } else if (bounty.payout_type === "single" || !bounty.payout_type) {
+      finalRank = 1;
+    }
+
+    if (finalRank === null || !validSlots.some((s) => s.rank === finalRank)) {
+      return NextResponse.json(
+        { error: `Invalid or missing rank (${finalRank ?? "none"}) for this bounty's prize configuration` },
+        { status: 400 },
+      );
+    }
+
+    if (typeof body.amount_lovelace === "number" && body.amount_lovelace > 0) {
+      finalAmountLovelace = Math.round(body.amount_lovelace);
+    } else {
+      const slot = getPrizeSlotAmount(bounty, finalRank);
+      finalAmountLovelace = slot.amountLovelace;
+    }
+
+    if (!finalAmountLovelace || finalAmountLovelace <= 0) {
+      return NextResponse.json(
+        { error: "Allocation amount must be a positive lovelace value" },
+        { status: 400 },
+      );
+    }
   }
 
-  // Update submission status and feedback
+  // Update submission status and feedback atomically only while still pending
   const { data, error } = await supabaseAdmin
     .from("submissions")
     .update({
@@ -115,72 +145,119 @@ export async function PATCH(
       updated_at: new Date().toISOString(),
     })
     .eq("id", id)
+    .eq("status", SUBMISSION_STATUS.Pending)
     .select("*, bounties(*)")
-    .single();
+    .maybeSingle();
 
-  if (error || !data) {
+  if (error) {
     return NextResponse.json(
-      { error: error?.message || "Submission update failed" },
-      { status: error ? 500 : 400 },
+      { error: error.message || "Submission update failed" },
+      { status: 500 },
+    );
+  }
+
+  if (!data) {
+    return NextResponse.json(
+      { error: "Submission has already been reviewed" },
+      { status: 409 },
     );
   }
 
   let allocationResult: { ok: boolean; error?: string } | null = null;
-  let finalRank: number | null = null;
-  let finalAmountLovelace: number | null = null;
 
-  // Atomic position and prize allocation on approval
-  if (status === SUBMISSION_STATUS.Approved && bounty && adminId) {
-    // Resolve rank
-    if (typeof body.rank === "number" && Number.isInteger(body.rank) && body.rank >= 1) {
-      finalRank = body.rank;
-    } else if (bounty.payout_type === "single" || !bounty.payout_type) {
-      finalRank = 1;
+  // Position and prize allocation on approval
+  if (status === SUBMISSION_STATUS.Approved && bounty && adminId && finalAmountLovelace && finalAmountLovelace > 0) {
+    // Check if allocation already exists for this submission
+    const { data: existingAlloc } = await supabaseAdmin
+      .from("bounty_payout_allocations")
+      .select("id, status")
+      .eq("submission_id", id)
+      .maybeSingle();
+
+    if (existingAlloc && existingAlloc.status !== "cancelled") {
+      const { data: updateRes, error: updateRpcErr } = await supabaseAdmin.rpc("update_bounty_allocation", {
+        p_allocation_id: existingAlloc.id,
+        p_amount: finalAmountLovelace,
+        p_rank: finalRank,
+        p_admin_id: adminId,
+      });
+
+      if (updateRpcErr || (updateRes && !updateRes.ok)) {
+        allocationResult = { ok: false, error: updateRpcErr?.message || updateRes?.error || "Failed to update allocation" };
+      } else {
+        allocationResult = { ok: true };
+      }
+    } else {
+      const { data: createRes, error: createRpcErr } = await supabaseAdmin.rpc("create_bounty_allocation", {
+        p_bounty_id: bounty.id,
+        p_submission_id: id,
+        p_amount: finalAmountLovelace,
+        p_rank: finalRank,
+        p_admin_id: adminId,
+      });
+
+      if (createRpcErr || (createRes && !createRes.ok)) {
+        allocationResult = { ok: false, error: createRpcErr?.message || createRes?.error || "Failed to create allocation" };
+      } else {
+        allocationResult = { ok: true };
+      }
     }
 
-    // Resolve amount in lovelace
-    if (typeof body.amount_lovelace === "number" && body.amount_lovelace > 0) {
-      finalAmountLovelace = Math.round(body.amount_lovelace);
-    } else if (finalRank) {
-      const slot = getPrizeSlotAmount(bounty, finalRank);
-      finalAmountLovelace = slot.amountLovelace;
-    }
-
-    if (finalAmountLovelace && finalAmountLovelace > 0) {
-      // Check if allocation already exists for this submission
-      const { data: existingAlloc } = await supabaseAdmin
-        .from("bounty_payout_allocations")
-        .select("id, status")
-        .eq("submission_id", id)
+    if (allocationResult && !allocationResult.ok) {
+      // Revert submission back to pending and verify rollback succeeds
+      const { data: rolledBack, error: rollbackError } = await supabaseAdmin
+        .from("submissions")
+        .update({
+          status: SUBMISSION_STATUS.Pending,
+          reviewed_at: null,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", id)
+        .eq("status", SUBMISSION_STATUS.Approved)
+        .select("id")
         .maybeSingle();
 
-      if (existingAlloc && existingAlloc.status !== "cancelled") {
-        const { data: updateRes, error: updateRpcErr } = await supabaseAdmin.rpc("update_bounty_allocation", {
-          p_allocation_id: existingAlloc.id,
-          p_amount: finalAmountLovelace,
-          p_rank: finalRank,
-          p_admin_id: adminId,
-        });
+      if (rollbackError || !rolledBack) {
+        return NextResponse.json(
+          {
+            error:
+              rollbackError?.message ||
+              "Allocation failed and submission status rollback could not be confirmed. Manual reconciliation required.",
+            reconciliation_required: true,
+            allocation: allocationResult,
+          },
+          { status: 500 },
+        );
+      }
 
-        if (updateRpcErr || (updateRes && !updateRes.ok)) {
-          allocationResult = { ok: false, error: updateRpcErr?.message || updateRes?.error || "Failed to update allocation" };
-        } else {
-          allocationResult = { ok: true };
-        }
-      } else {
-        const { data: createRes, error: createRpcErr } = await supabaseAdmin.rpc("create_bounty_allocation", {
-          p_bounty_id: bounty.id,
-          p_submission_id: id,
-          p_amount: finalAmountLovelace,
-          p_rank: finalRank,
-          p_admin_id: adminId,
-        });
+      return NextResponse.json(
+        { error: allocationResult.error || "Failed to allocate prize for approved submission", allocation: allocationResult },
+        { status: 409 },
+      );
+    }
 
-        if (createRpcErr || (createRes && !createRes.ok)) {
-          allocationResult = { ok: false, error: createRpcErr?.message || createRes?.error || "Failed to create allocation" };
-        } else {
-          allocationResult = { ok: true };
-        }
+    // Slot-aware auto-close: keep multi-winner bounties open until all winner slots are filled
+    if (bounty.status === BOUNTY_STATUS.Open) {
+      const maxWinners =
+        bounty.payout_type === "single" || !bounty.payout_type
+          ? 1
+          : Math.max(1, Number(bounty.max_winners ?? 1));
+
+      const { count: activeAllocationCount } = await supabaseAdmin
+        .from("bounty_payout_allocations")
+        .select("id", { count: "exact", head: true })
+        .eq("bounty_id", bounty.id)
+        .neq("status", "cancelled");
+
+      if ((activeAllocationCount ?? 0) >= maxWinners) {
+        await supabaseAdmin
+          .from("bounties")
+          .update({
+            status: BOUNTY_STATUS.InReview,
+            updated_at: new Date().toISOString(),
+          })
+          .eq("id", bounty.id)
+          .eq("status", BOUNTY_STATUS.Open);
       }
     }
   }

@@ -53,6 +53,18 @@ export function formatDate(value: string | null | undefined): string {
   }).format(date);
 }
 
+export function formatUtcDate(value: string | null | undefined): string {
+  if (!value) return "Not set";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "Not set";
+  return new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(date);
+}
+
 /**
  * Same as formatDate but with the time component appended ("Jul 22, 2026, 02:30 PM").
  * Returns "Not recorded" for invalid or missing dates.

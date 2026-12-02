@@ -10,7 +10,8 @@ const ProtectedRoutes = [
     '/api/users',
     '/api/dashboard',
     '/api/upload',
-    '/api/notifications'
+    '/api/notifications',
+    '/api/support'
 ]
 
 // Routes that require admin role
@@ -32,7 +33,8 @@ export function proxy(req: NextRequest) {
         (pathname === '/api/bounties' && req.method === 'POST') ||
         (pathname.startsWith('/api/bounties/') && req.method !== 'GET')
 
-    const isProtected = isBountyMutation || ProtectedRoutes.some(route => pathname.startsWith(route))
+    const isPublicUserRoute = pathname === '/api/users/verify-email';
+    const isProtected = !isPublicUserRoute && (isBountyMutation || ProtectedRoutes.some(route => pathname.startsWith(route)))
 
     const isAdmin = adminRoutes.some(route => pathname.startsWith(route))
 

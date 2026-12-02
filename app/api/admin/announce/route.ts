@@ -1,6 +1,7 @@
 import { supabaseAdmin } from "@/lib/supabase";
 import { NextRequest, NextResponse } from "next/server";
 import { Resend } from "resend";
+import { escapeHtml } from "@/lib/email";
 
 const resend = new Resend(process.env.RESEND_API_KEY)
 
@@ -52,8 +53,8 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
               subject,
               html: `
                 <div style="font-family:Arial,sans-serif;max-width:560px;margin:0 auto;">
-                    <h2 style="color:#0033AD;">${subject}</h2>
-                    <p style="color:#333;line-height:1.8;">${message}</p>
+                    <h2 style="color:#0033AD;">${escapeHtml(String(subject))}</h2>
+                    <p style="color:#333;line-height:1.8;">${escapeHtml(String(message)).replace(/\n/g, "<br/>")}</p>
                     <br/>
                     <a href="https://cardanobounties.com" 
                         style="background:#0033AD;color:white;padding:12px 24px;text-decoration:none;border-radius:6px;">

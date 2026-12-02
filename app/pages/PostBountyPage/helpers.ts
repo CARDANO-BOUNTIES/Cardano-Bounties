@@ -1,5 +1,5 @@
 import { authFetch } from "@/lib/api";
-import { PLATFORM_FEE_RATE, MAX_REWARD_ADA } from "@/lib/bountyContract";
+import { getFundingBreakdown, MAX_REWARD_ADA } from "@/lib/bountyContract";
 import type { BountyForm, FieldErrors, CreatedBounty, UploadResponse } from "./types";
 import {
   MIN_TITLE_LENGTH,
@@ -20,9 +20,9 @@ export function getBountyType(form: BountyForm) {
 
 export function getTodayDateValue() {
   const now = new Date();
-  const year = now.getFullYear();
-  const month = String(now.getMonth() + 1).padStart(2, "0");
-  const day = String(now.getDate()).padStart(2, "0");
+  const year = now.getUTCFullYear();
+  const month = String(now.getUTCMonth() + 1).padStart(2, "0");
+  const day = String(now.getUTCDate()).padStart(2, "0");
   return `${year}-${month}-${day}`;
 }
 
@@ -31,17 +31,17 @@ export function parseDateValue(value: string) {
 
   if (!year || !month || !day) return null;
 
-  const date = new Date(year, month - 1, day);
+  const date = new Date(Date.UTC(year, month - 1, day));
   const isValid =
-    date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day;
+    date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
 
   return isValid ? date : null;
 }
 
 export function getAmountBreakdown(value: string) {
-  const contributorReward = Number(value);
+  const parsed = Number(value);
 
-  if (!value || Number.isNaN(contributorReward) || contributorReward <= 0) {
+  if (!value || Number.isNaN(parsed) || parsed <= 0) {
     return {
       contributorReward: 0,
       platformFee: 0,
@@ -50,12 +50,12 @@ export function getAmountBreakdown(value: string) {
     };
   }
 
-  const platformFee = contributorReward * PLATFORM_FEE_RATE;
+  const funding = getFundingBreakdown(parsed);
 
   return {
-    contributorReward,
-    platformFee,
-    totalFunding: contributorReward + platformFee,
+    contributorReward: funding.reward,
+    platformFee: funding.platformFee,
+    totalFunding: funding.totalFunding,
     isValid: true,
   };
 }

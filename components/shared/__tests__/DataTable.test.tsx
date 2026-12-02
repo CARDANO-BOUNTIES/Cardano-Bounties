@@ -72,8 +72,8 @@ describe("DataTable", () => {
     expect(ths[0].props["aria-sort"]).toBe("none");
     expect(ths[0].props["data-sortable"]).toBe("true");
 
-    // Click sortable header
-    ths[0].props.onClick();
+    // Click sortable header button
+    ths[0].props.children.props.onClick();
     expect(handleSort).toHaveBeenCalledWith("name");
 
     // Second column: sortKey="score", active and asc -> aria-sort="ascending"
@@ -227,7 +227,7 @@ describe("DataTable", () => {
     expect(th.props["aria-sort"]).toBe("descending");
     expect(th.props["data-sortable"]).toBe("true");
 
-    th.props.onClick();
+    th.props.children.props.onClick();
     expect(handleSort).toHaveBeenCalledWith("status");
   });
 

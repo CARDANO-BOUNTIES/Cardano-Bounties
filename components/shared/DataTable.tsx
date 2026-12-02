@@ -126,29 +126,52 @@ export function DataTable<T, K extends string = string>({
                 <th
                   key={col.id}
                   data-sortable={isSortable ? "true" : undefined}
-                  onClick={isSortable ? () => onSort!(sortKey!) : undefined}
                   aria-sort={ariaSort}
                   className={col.headerClassName}
                   style={col.width ? { width: col.width } : undefined}
                 >
-                  <div
-                    className={`${styles.thContent} ${
-                      col.align === "right"
-                        ? styles.right
-                        : col.align === "center"
-                        ? styles.center
-                        : ""
-                    }`.trim()}
-                  >
-                    {col.header}
-                    {isSortable && (
+                  {isSortable ? (
+                    <button
+                      type="button"
+                      onClick={() => onSort!(sortKey!)}
+                      className={`${styles.thContent} ${
+                        col.align === "right"
+                          ? styles.right
+                          : col.align === "center"
+                          ? styles.center
+                          : ""
+                      }`.trim()}
+                      style={{
+                        background: "none",
+                        border: "none",
+                        padding: 0,
+                        margin: 0,
+                        font: "inherit",
+                        color: "inherit",
+                        cursor: "pointer",
+                        width: "100%",
+                      }}
+                    >
+                      {col.header}
                       <SortIndicator
                         column={sortKey}
                         activeColumn={sortCol}
                         desc={sortDesc}
                       />
-                    )}
-                  </div>
+                    </button>
+                  ) : (
+                    <div
+                      className={`${styles.thContent} ${
+                        col.align === "right"
+                          ? styles.right
+                          : col.align === "center"
+                          ? styles.center
+                          : ""
+                      }`.trim()}
+                    >
+                      {col.header}
+                    </div>
+                  )}
                 </th>
               );
             })}
@@ -242,6 +265,7 @@ export function DataTable<T, K extends string = string>({
                   onKeyDown={
                     isClickable
                       ? (e) => {
+                          if (e.target !== e.currentTarget) return;
                           if (e.key === "Enter" || e.key === " ") {
                             e.preventDefault();
                             onRowClick!(item, index);

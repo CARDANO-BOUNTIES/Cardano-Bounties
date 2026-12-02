@@ -15,6 +15,7 @@ import { ModalNavControls } from "@/components/shared/ModalNavControls";
 import { useItemNavigation } from "@/hooks/useItemNavigation";
 import { DataTable, type ColumnDef } from "@/components/shared/DataTable";
 import { TableActionChevron } from "@/components/shared/TableActionChevron";
+import { AdminMessageModal } from "@/components/admin/AdminMessageModal";
 
 type DashboardResponse = {
   queues: {
@@ -45,6 +46,7 @@ export function AdminPostersPage() {
   const [sortDesc, setSortDesc] = useState(true);
   
   const [selectedPosterKey, setSelectedPosterKey] = useState<string | null>(null);
+  const [messageTarget, setMessageTarget] = useState<{ id: string; label: string } | null>(null);
 
   const loadDashboard = useCallback(async () => {
     setIsLoading(true);
@@ -336,12 +338,51 @@ export function AdminPostersPage() {
               <button type="button" className={styles.rejectBtn} disabled>
                 Suspend Account
               </button>
-              <button type="button" className={styles.approveBtn} disabled>
+              <button
+                type="button"
+                className={styles.approveBtn}
+                onClick={() =>
+                  setMessageTarget({
+                    id: selectedItem.wallet,
+                    label: selectedItem.displayName || shortId(selectedItem.wallet),
+                  })
+                }
+              >
                 Message Poster
               </button>
             </div>
           </div>
         </div>
+      )}
+
+      {messageTarget && (
+        <AdminMessageModal
+          recipientId={messageTarget.id}
+          recipientLabel={messageTarget.label}
+          actionPath="/dashboard/reviews"
+          ctaLabel="Open Poster Dashboard"
+          presets={[
+            {
+              label: "Submission Review Reminder",
+              subject: "Action needed: Review submissions on your bounty",
+              message:
+                "You have submissions waiting for your review and ranking on Cardano Bounties. Please review them so payouts can proceed.",
+              actionPath: "/dashboard/reviews",
+              ctaLabel: "Review Submissions",
+              urgent: false,
+            },
+            {
+              label: "Bounty Escrow / Details",
+              subject: "Update regarding your Cardano Bounties listing",
+              message:
+                "An administrator would like to follow up with you regarding your bounty on Cardano Bounties.",
+              actionPath: "/dashboard/bounties",
+              ctaLabel: "View My Bounties",
+              urgent: false,
+            },
+          ]}
+          onClose={() => setMessageTarget(null)}
+        />
       )}
     </div>
   );

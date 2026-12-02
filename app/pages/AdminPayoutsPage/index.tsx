@@ -36,6 +36,8 @@ export function AdminPayoutsPage() {
     // Actions & loading states
     reviewingBountyId,
     startReview,
+    reopeningBountyId,
+    reopenBounty,
     allocatingSubmissionId,
     createAllocation,
     finalizingBountyId,
@@ -54,6 +56,12 @@ export function AdminPayoutsPage() {
     resolveError,
     isSubmitting,
     isExecutingOnChain,
+    executionStep,
+    hasUnrecordedOnChainHash,
+    hasReservedAttempt,
+    clearReservedAttempt,
+    refreshErrorBountyId,
+    retryRefreshAllocations,
     openReleaseModal,
     closeModal,
     recordManualPayout,
@@ -138,6 +146,33 @@ export function AdminPayoutsPage() {
         </div>
       </div>
 
+      {refreshErrorBountyId && (
+        <div
+          role="alert"
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 12,
+            padding: "10px 14px",
+            marginBottom: 12,
+            borderRadius: 8,
+            border: "1px solid var(--border)",
+            background: "var(--status-warning-bg)",
+            color: "var(--status-warning-text)",
+          }}
+        >
+          <span>Changes were saved, but refreshing allocations failed.</span>
+          <button
+            type="button"
+            className={styles.clearFilterBtn}
+            onClick={() => void retryRefreshAllocations(refreshErrorBountyId)}
+          >
+            Retry refresh
+          </button>
+        </div>
+      )}
+
       {/* Table */}
       <DataTable
         data={payoutBounties}
@@ -168,6 +203,8 @@ export function AdminPayoutsPage() {
             toggleExpand={toggleExpand}
             reviewingBountyId={reviewingBountyId}
             startReview={startReview}
+            reopeningBountyId={reopeningBountyId}
+            reopenBounty={reopenBounty}
             editingAllocationId={editingAllocationId}
             setEditingAllocationId={setEditingAllocationId}
             editDraft={editDraft}
@@ -201,6 +238,10 @@ export function AdminPayoutsPage() {
           resolveError={resolveError}
           isSubmitting={isSubmitting}
           isExecutingOnChain={isExecutingOnChain}
+          executionStep={executionStep}
+          hasUnrecordedOnChainHash={hasUnrecordedOnChainHash}
+          hasReservedAttempt={hasReservedAttempt}
+          clearReservedAttempt={clearReservedAttempt}
           closeModal={closeModal}
           recordManualPayout={recordManualPayout}
           executeOnChainPayout={executeOnChainPayout}

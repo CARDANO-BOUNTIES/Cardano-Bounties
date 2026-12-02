@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { authFetch } from "@/lib/api";
 import { formatAda, formatDate, formatRelativeTime, normalizeStatus, shortId } from "@/lib/formatters";
 import { ContentWithLinks } from "@/components/shared/ContentWithLinks";
@@ -16,6 +16,18 @@ import {
   getFundingState,
 } from "./helpers";
 import styles from "../DashboardPage.module.css";
+
+function formatUtcDate(value: string | null | undefined): string {
+  if (!value) return "Not set";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "Not set";
+  return new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(date);
+}
 
 export function AdminWorkspace({
   actionId,
@@ -48,6 +60,10 @@ export function AdminWorkspace({
 }) {
   const [statusFilters, setStatusFilters] = useState<string[]>([]);
   const [adminNote, setAdminNote] = useState("");
+
+  useEffect(() => {
+    setAdminNote("");
+  }, [selectedSubmissionId]);
   const sortedApprovalBounties = useMemo(
     () =>
       [...approvalBounties].sort(
@@ -267,7 +283,7 @@ function ApprovalDetail({
 
       <section className={styles.detailGrid}>
         <div><span>Reward</span><strong>{formatAda(bounty.reward_amount)}</strong></div>
-        <div><span>Deadline</span><strong>{formatDate(bounty.created_at)}</strong></div>
+        <div><span>Deadline</span><strong>{formatUtcDate(bounty.deadline)}</strong></div>
         <div><span>Escrow</span><strong>{getFundingState(bounty)}</strong></div>
         <div><span>Poster</span><strong>{shortId(bounty.poster?.stake_address || bounty.created_by)}</strong></div>
       </section>
@@ -299,7 +315,7 @@ function ApprovalDetail({
         >
           Reject
         </button>
-        <button type="button">Message poster</button>
+        <button type="button" disabled title="Poster messaging is not yet available">Message poster</button>
         <button
           type="button"
           disabled={actionId === `${bounty.id}:open`}
@@ -363,10 +379,10 @@ function SubmissionReviewDetail({
         <p>{submission.poster_feedback || normalizeStatus(submission.poster_review_status)}</p>
       </section>
       <section className={styles.detailSection}>
-        <label htmlFor="admin-note">Admin note</label>
+        <label htmlFor="admin-note">Feedback to contributor (visible to submitter)</label>
         <textarea
           id="admin-note"
-          placeholder="Add an internal note for this final review."
+          placeholder="Optional feedback shared with the contributor upon approval or rejection."
           value={adminNote}
           onChange={(event) => setAdminNote(event.target.value)}
         />
@@ -389,7 +405,7 @@ function SubmissionReviewDetail({
         >
           Reject
         </button>
-        <button type="button">Dispute</button>
+        <button type="button" disabled title="Dispute workflow is not yet available">Dispute</button>
         <button
           type="button"
           disabled={actionId === `${submission.id}:approve`}
@@ -445,7 +461,7 @@ function AllBountyDetail({
       <section className={styles.detailGrid}>
         <div><span>Poster</span><strong>{shortId(bounty.poster?.stake_address || bounty.created_by)}</strong></div>
         <div><span>Posted</span><strong>{formatDate(bounty.created_at)}</strong></div>
-        <div><span>Deadline</span><strong>{formatDate(bounty.created_at)}</strong></div>
+        <div><span>Deadline</span><strong>{formatUtcDate(bounty.deadline)}</strong></div>
         <div><span>Escrow tx</span><strong>{shortId(bounty.escrow_tx_hash)}</strong></div>
       </section>
       <section className={styles.detailSection}>
@@ -461,8 +477,8 @@ function AllBountyDetail({
         <p><i /> Status {normalizeStatus(bounty.status)}</p>
       </section>
       <div className={styles.detailActionBar}>
-        <button type="button">Close bounty</button>
-        <button type="button">Edit</button>
+        <button type="button" disabled title="Close bounty workflow is not yet available">Close bounty</button>
+        <button type="button" disabled title="Bounty editing is not yet available">Edit</button>
         <button type="button" onClick={() => updateAdminTab("submissions")}>Review submissions</button>
       </div>
     </div>

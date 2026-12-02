@@ -55,7 +55,9 @@ export function useAdminSubmissionsWorkspace() {
   }, [loadDashboard]);
 
   const items = useMemo(() => {
-    let list = data?.queues.pending_submissions || [];
+    let list = (data?.queues as { all_submissions?: DashboardResponse["queues"]["pending_submissions"] } | undefined)?.all_submissions
+      || data?.queues.pending_submissions
+      || [];
 
     if (filter !== "all") {
       list = list.filter((s) => s.status.toLowerCase() === filter);
@@ -114,6 +116,7 @@ export function useAdminSubmissionsWorkspace() {
       return;
     }
     let cancelled = false;
+    setBountyAllocations([]);
     setLoadingAllocations(true);
     authFetch(`/api/admin/allocations?bounty_id=${selectedBounty.id}`)
       .then(async (res) => {
@@ -181,16 +184,30 @@ export function useAdminSubmissionsWorkspace() {
           : `Submission marked as ${status}.`
       );
 
-      // Optimistic update
+      // Update both all_submissions and pending_submissions in local state
       setData((prev) => {
         if (!prev) return prev;
-        const updatedQueue = prev.queues.pending_submissions?.map((sub) =>
+        const queues = prev.queues as typeof prev.queues & {
+          all_submissions?: typeof prev.queues.pending_submissions;
+        };
+        const updatedAll = queues.all_submissions?.map((sub) =>
           sub.id === selectedItem.id ? { ...sub, status, feedback: adminNote } : sub
         );
-        return { ...prev, queues: { ...prev.queues, pending_submissions: updatedQueue } };
+        const updatedPending = prev.queues.pending_submissions?.filter(
+          (sub) => sub.id !== selectedItem.id
+        );
+        return {
+          ...prev,
+          queues: {
+            ...prev.queues,
+            pending_submissions: updatedPending,
+            ...(updatedAll ? { all_submissions: updatedAll } : {}),
+          },
+        };
       });
 
       handleCloseModal();
+      void loadDashboard();
     } catch (err) {
       toast.error("Action failed", err instanceof Error ? err.message : "Unable to complete action.");
     } finally {

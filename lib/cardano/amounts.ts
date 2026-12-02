@@ -13,7 +13,7 @@ export function adaToLovelace(value: string | number) {
 
 export function getEscrowLovelace(rewardAda: string | number) {
   const rewardLovelace = adaToLovelace(rewardAda);
-  const feeLovelace = Math.ceil(rewardLovelace * PLATFORM_FEE_RATE);
+  const feeLovelace = Math.round(rewardLovelace * PLATFORM_FEE_RATE);
 
   return rewardLovelace + feeLovelace;
 }

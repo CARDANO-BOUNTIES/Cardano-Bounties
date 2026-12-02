@@ -109,6 +109,13 @@ const pageMeta: Record<string, { eyebrow: string; title: string; description: st
     action: "Explore bounties",
     href: "/explore",
   },
+  "/dashboard/messages": {
+    eyebrow: "Communication",
+    title: "Messages & Support",
+    description: "Contact platform admins or manage incoming inquiries and replies.",
+    action: "Overview",
+    href: "/dashboard",
+  },
 };
 
 /** Paths that poster-role users are allowed to access inside the dashboard shell */
@@ -118,6 +125,7 @@ const POSTER_ALLOWED_PATHS = new Set([
   "/dashboard/settings",
   "/dashboard/reviews",
   "/dashboard/contributions",
+  "/dashboard/messages",
 ]);
 
 
@@ -140,6 +148,7 @@ function getNavGroups(metrics: Record<string, number>, role: string) {
           { href: "/dashboard/bounties", label: "Bounties", count: 0 },
           { href: "/dashboard/posters", label: "Posters", count: 0 },
           { href: "/dashboard/hunters", label: "Hunters", count: 0 },
+          { href: "/dashboard/messages", label: "Support Inbox", count: 0 },
           { href: "/dashboard/disputes", label: "Disputes", count: 0 },
         ],
       },
@@ -158,6 +167,7 @@ function getNavGroups(metrics: Record<string, number>, role: string) {
         { href: "/explore", label: "Explore", count: 0 },
         { href: "/dashboard/reviews", label: "Reviews", count: metrics.pending_submission_reviews || 0 },
         { href: "/dashboard/contributions", label: "My contributions", count: metrics.total_submissions || 0 },
+        { href: "/dashboard/messages", label: "Contact Admin", count: 0 },
         { href: "/dashboard/settings", label: "Profile Settings", count: 0 },
       ],
     },

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase";
 import { createNotification } from "@/lib/notifications";
 import { LOVELACE_PER_ADA } from "@/lib/bountyContract";
+import { verifyOnChainPayment } from "@/lib/blockfrost";
 
 const TX_HASH_PATTERN = /^[0-9a-f]{64}$/i;
 
@@ -26,7 +27,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   const allocationId =
     typeof body.allocation_id === "string" ? body.allocation_id.trim() : "";
   const txHash =
-    typeof body.transaction_hash === "string" ? body.transaction_hash.trim() : "";
+    typeof body.transaction_hash === "string" ? body.transaction_hash.trim().toLowerCase() : "";
 
   if (!allocationId) {
     return NextResponse.json({ error: "allocation_id is required" }, { status: 400 });
@@ -39,11 +40,69 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     );
   }
 
-  // Call transactional RPC
+  // Load allocation details for server-side recipient and amount verification
+  const { data: allocation, error: allocFetchError } = await supabaseAdmin
+    .from("bounty_payout_allocations")
+    .select("id, status, amount_lovelace, contributor_id, payout_address, transaction_hash")
+    .eq("id", allocationId)
+    .maybeSingle();
+
+  if (allocFetchError) {
+    return NextResponse.json({ error: allocFetchError.message }, { status: 500 });
+  }
+
+  if (!allocation) {
+    return NextResponse.json({ error: "Allocation not found" }, { status: 404 });
+  }
+
+  // Prefer the payout address reserved on the allocation before broadcast;
+  // only fall back to the contributor's verified payment_address if none was reserved.
+  let targetPayoutAddress = allocation.payout_address || "";
+  if (!targetPayoutAddress) {
+    const { data: contributor, error: contributorError } = await supabaseAdmin
+      .from("users")
+      .select("payment_address, payment_address_verified_at")
+      .eq("id", allocation.contributor_id)
+      .maybeSingle();
+
+    if (contributorError) {
+      return NextResponse.json({ error: contributorError.message }, { status: 500 });
+    }
+
+    if (contributor?.payment_address && contributor?.payment_address_verified_at) {
+      targetPayoutAddress = contributor.payment_address;
+    }
+  }
+
+  if (!targetPayoutAddress) {
+    return NextResponse.json(
+      { error: "Contributor has no verified payment address. Ask them to sign in before releasing payout." },
+      { status: 400 },
+    );
+  }
+
+  const verifiedAmountLovelace = Number(allocation.amount_lovelace);
+  const verification = await verifyOnChainPayment({
+    txHash,
+    recipientAddress: targetPayoutAddress,
+    expectedLovelace: verifiedAmountLovelace,
+    subject: "Payout transaction",
+  });
+
+  if (!verification.ok) {
+    return NextResponse.json(
+      { error: verification.error },
+      { status: verification.status || 400 },
+    );
+  }
+
+  // Call transactional RPC with checked amount and server-resolved recipient address
   const { data, error } = await supabaseAdmin.rpc("record_allocation_payment", {
-    p_allocation_id: allocationId,
-    p_tx_hash:       txHash,
-    p_admin_id:      adminId,
+    p_allocation_id:            allocationId,
+    p_tx_hash:                  txHash,
+    p_admin_id:                 adminId,
+    p_payout_address:           targetPayoutAddress,
+    p_expected_amount_lovelace: verifiedAmountLovelace,
   });
 
   if (error) {
@@ -52,6 +111,10 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
 
   if (!data.ok) {
     return NextResponse.json({ error: data.error }, { status: 400 });
+  }
+
+  if (data.already_recorded) {
+    return NextResponse.json(data);
   }
 
   // Fetch bounty title for the notification message

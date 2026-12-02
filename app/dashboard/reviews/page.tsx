@@ -7,8 +7,16 @@ import { authFetch } from "@/lib/api";
 import { ContentWithLinks } from "@/components/shared/ContentWithLinks";
 import styles from "@/app/pages/AdminQueue.module.css";
 import { type Bounty, type Submission } from "@/types/bounty";
-import { formatAda, formatLovelaceAsAda, normalizeStatus, formatDate, formatDateTime, shortId, formatRelativeTime } from "@/lib/formatters";
-import { getSubmissionBounty, getPayoutTypeLabel, getPayoutSummary, getBountyCategoryLabel } from "@/lib/bountyHelpers";
+import { formatAda, formatLovelaceAsAda, normalizeStatus, formatUtcDate, formatDateTime, shortId, formatRelativeTime } from "@/lib/formatters";
+import {
+  getSubmissionBounty,
+  getPayoutTypeLabel,
+  getPayoutSummary,
+  getBountyCategoryLabel,
+  getBountyPrizeSlots,
+  getRankMedal,
+  getRankPlacementLabel,
+} from "@/lib/bountyHelpers";
 import { CopyIconButton } from "@/components/shared/CopyIconButton";
 import { useEscapeKey } from "@/hooks/useEscapeKey";
 import { StatusPill } from "@/components/shared/StatusPill";
@@ -22,6 +30,7 @@ import { TableActionChevron } from "@/components/shared/TableActionChevron";
 type PosterDashboardResponse = {
   queues?: {
     pending_submission_reviews?: Submission[];
+    submissions?: Submission[];
   };
 };
 
@@ -42,6 +51,7 @@ export default function ReviewsPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState("");
   
+  const [reviewFilter, setReviewFilter] = useState<"pending" | "reviewed">("pending");
   const [search, setSearch] = useState("");
   const [sortCol, setSortCol] = useState<"title" | "submitter" | "date" | "status">("date");
   const [sortDesc, setSortDesc] = useState(true);
@@ -50,6 +60,7 @@ export default function ReviewsPage() {
   const [actionId, setActionId] = useState("");
   const [contextOpen, setContextOpen] = useState(true);
   const [reviewNote, setReviewNote] = useState("");
+  const [recommendedRank, setRecommendedRank] = useState<number | null>(null);
 
   const loadReviews = useCallback(async () => {
     if (!isAuthenticated) { setIsLoading(false); return; }
@@ -75,8 +86,23 @@ export default function ReviewsPage() {
     return () => window.clearTimeout(timeoutId);
   }, [loadReviews]);
 
+  const pendingCount = data?.queues?.pending_submission_reviews?.length ?? 0;
+  const reviewedCount = useMemo(
+    () =>
+      (data?.queues?.submissions || []).filter(
+        (s) => (s.poster_review_status || "pending") !== "pending",
+      ).length,
+    [data],
+  );
+
   const items = useMemo(() => {
-    let list = data?.queues?.pending_submission_reviews || [];
+    const sourceList =
+      reviewFilter === "pending"
+        ? data?.queues?.pending_submission_reviews || []
+        : (data?.queues?.submissions || []).filter(
+            (s) => (s.poster_review_status || "pending") !== "pending",
+          );
+    let list = [...sourceList];
     
     if (search.trim()) {
       const q = search.toLowerCase();
@@ -113,7 +139,7 @@ export default function ReviewsPage() {
     });
 
     return list;
-  }, [data, search, sortCol, sortDesc]);
+  }, [data, reviewFilter, search, sortCol, sortDesc]);
 
   const { selectedItem, canGoPrev, canGoNext, goToPrev, goToNext } = useItemNavigation(
     items,
@@ -124,16 +150,48 @@ export default function ReviewsPage() {
     }
   );
   const selectedBounty = selectedItem ? getSubmissionBounty(selectedItem) : null;
+  const isMultiWinnerBounty =
+    selectedBounty?.payout_type === "manual_split" ||
+    selectedBounty?.payout_type === "equal_split";
+
+  const posterPrizeSlots = useMemo(() => {
+    if (!selectedBounty || !selectedItem || !isMultiWinnerBounty) return [];
+    const slots = getBountyPrizeSlots(selectedBounty);
+    const bountySubs = selectedBounty.submissions ?? [];
+    return slots.map((slot) => {
+      const takenBy = bountySubs.find(
+        (sub) =>
+          sub.id !== selectedItem.id &&
+          sub.poster_review_status === "recommended_approval" &&
+          sub.poster_recommended_rank === slot.rank &&
+          sub.status !== "rejected" &&
+          sub.status !== "cancelled",
+      );
+      return {
+        ...slot,
+        isAvailable: !takenBy,
+        assignedHandle: takenBy ? shortId(takenBy.contributor_id) : null,
+      };
+    });
+  }, [selectedBounty, selectedItem, isMultiWinnerBounty]);
 
   useEffect(() => {
     if (selectedItem) {
       const timeoutId = window.setTimeout(() => {
         setReviewNote(selectedItem.poster_feedback || "");
+        if (!isMultiWinnerBounty) {
+          setRecommendedRank(null);
+        } else if (selectedItem.poster_recommended_rank != null) {
+          setRecommendedRank(selectedItem.poster_recommended_rank);
+        } else {
+          const firstOpen = posterPrizeSlots.find((slot) => slot.isAvailable);
+          setRecommendedRank(firstOpen?.rank ?? null);
+        }
       }, 0);
 
       return () => window.clearTimeout(timeoutId);
     }
-  }, [selectedItem]);
+  }, [selectedItem, isMultiWinnerBounty, posterPrizeSlots]);
 
   const handleSort = (col: typeof sortCol) => {
     if (sortCol === col) {
@@ -157,12 +215,22 @@ export default function ReviewsPage() {
 
   const runReviewAction = async (status: "recommended_approval" | "changes_requested", label: string) => {
     if (!selectedItem) return;
+    if (status === "recommended_approval" && isMultiWinnerBounty && recommendedRank === null) {
+      toast.error("Rank required", "Select an available prize placement before recommending approval.");
+      return;
+    }
     setActionId(selectedItem.id);
     try {
       if (!isAuthenticated) await reauthenticate();
       const res = await authFetch(`/api/submissions/${selectedItem.id}/poster-review`, {
         method: "PATCH",
-        body: JSON.stringify({ status, feedback: reviewNote }),
+        body: JSON.stringify({
+          status,
+          feedback: reviewNote,
+          ...(status === "recommended_approval" && isMultiWinnerBounty
+            ? { recommended_rank: recommendedRank }
+            : {}),
+        }),
       });
       const payload = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(payload.error || "Action failed.");
@@ -172,7 +240,26 @@ export default function ReviewsPage() {
       setData((prev) => {
         if (!prev) return prev;
         const updatedQueue = prev.queues?.pending_submission_reviews?.filter(s => s.id !== selectedItem.id);
-        return { ...prev, queues: { ...prev.queues, pending_submission_reviews: updatedQueue } };
+        const updatedSubmissions = prev.queues?.submissions?.map((s) =>
+          s.id === selectedItem.id
+            ? {
+                ...s,
+                poster_review_status: status,
+                poster_feedback: reviewNote.trim() || null,
+                poster_recommended_rank:
+                  status === "recommended_approval" && isMultiWinnerBounty ? recommendedRank : null,
+                poster_reviewed_at: new Date().toISOString(),
+              }
+            : s,
+        );
+        return {
+          ...prev,
+          queues: {
+            ...prev.queues,
+            pending_submission_reviews: updatedQueue,
+            submissions: updatedSubmissions,
+          },
+        };
       });
       
       handleCloseModal();
@@ -182,32 +269,6 @@ export default function ReviewsPage() {
       setActionId("");
     }
   };
-
-  if (!isAuthenticated) {
-    return (
-      <div className={styles.container}>
-        <div className={styles.tableWrap} style={{ marginTop: '20px' }}>
-          <table className={styles.table}>
-            <tbody>
-              <tr>
-                <td>
-                  <div className={styles.emptyState}>
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                      <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
-                      <path d="M7 11V7a5 5 0 0 1 10 0v4" />
-                    </svg>
-                    <h3>Authentication required</h3>
-                    <p>Reviewing submissions requires an authenticated wallet session.</p>
-                    <button type="button" className={styles.clearFilterBtn} onClick={() => void reauthenticate()}>Sign verification</button>
-                  </div>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-    );
-  }
 
   const columns = useMemo<ColumnDef<Submission>[]>(
     () => [
@@ -269,9 +330,56 @@ export default function ReviewsPage() {
     []
   );
 
+  if (!isAuthenticated) {
+    return (
+      <div className={styles.container}>
+        <div className={styles.tableWrap} style={{ marginTop: '20px' }}>
+          <table className={styles.table}>
+            <tbody>
+              <tr>
+                <td>
+                  <div className={styles.emptyState}>
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+                      <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+                    </svg>
+                    <h3>Authentication required</h3>
+                    <p>Reviewing submissions requires an authenticated wallet session.</p>
+                    <button type="button" className={styles.clearFilterBtn} onClick={() => void reauthenticate()}>Sign verification</button>
+                  </div>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className={styles.container}>
       <div className={styles.controls}>
+        <div className={styles.tabs} role="tablist" aria-label="Filter submission review status">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={reviewFilter === "pending"}
+            className={`${styles.tab} ${reviewFilter === "pending" ? styles.tabActive : ""}`}
+            onClick={() => setReviewFilter("pending")}
+          >
+            Pending Review ({pendingCount})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={reviewFilter === "reviewed"}
+            className={`${styles.tab} ${reviewFilter === "reviewed" ? styles.tabActive : ""}`}
+            onClick={() => setReviewFilter("reviewed")}
+          >
+            Reviewed ({reviewedCount})
+          </button>
+        </div>
+
         <div className={styles.search} style={{ width: '100%', maxWidth: '400px' }}>
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <circle cx="11" cy="11" r="8" />
@@ -299,8 +407,16 @@ export default function ReviewsPage() {
         error={error}
         onRetry={() => void loadReviews()}
         emptyState={{
-          title: search ? "No matching submissions" : "All caught up",
-          description: search ? "No submissions match your search." : "You have no submissions awaiting your review.",
+          title: search
+            ? "No matching submissions"
+            : reviewFilter === "pending"
+              ? "All caught up"
+              : "No reviewed submissions yet",
+          description: search
+            ? "No submissions match your search."
+            : reviewFilter === "pending"
+              ? "You have no submissions awaiting your review."
+              : "Submissions you have reviewed will appear here so you can revisit or adjust rankings.",
           action: search ? (
             <button type="button" className={styles.clearFilterBtn} onClick={() => setSearch("")}>
               Clear search
@@ -343,6 +459,30 @@ export default function ReviewsPage() {
                 </div>
               </div>
 
+              <div className={styles.contentSection}>
+                <div className={styles.contentBlock} style={{ display: "flex", gap: 0 }}>
+                  <div style={{ flex: 1 }}>
+                    <div className={styles.contentLabel}>Submitted</div>
+                    <div className={styles.contentValue}>{formatDateTime(selectedItem.submitted_at)}</div>
+                  </div>
+                  <div style={{ flex: 1, borderLeft: "1px solid var(--line)", paddingLeft: 16 }}>
+                    <div className={styles.contentLabel}>Competing submissions</div>
+                    <div className={styles.contentValue}>
+                      {getBountySubmissionCount(selectedBounty)} total
+                      <span style={{ marginLeft: 8, color: "var(--status-success-text)" }}>
+                        · {getBountyApprovedCount(selectedBounty)} recommended
+                      </span>
+                    </div>
+                  </div>
+                </div>
+                <div className={styles.contentBlock}>
+                  <div className={styles.contentLabel}>Contributor note</div>
+                  <div className={styles.contentValue}>
+                    <ContentWithLinks content={selectedItem.content} linkClassName={styles.contentLink} />
+                  </div>
+                </div>
+              </div>
+
               <section className={styles.contextPanel} aria-label="Bounty context for poster submission review">
                 <button
                   type="button"
@@ -381,7 +521,7 @@ export default function ReviewsPage() {
                       </div>
                       <div>
                         <span>Deadline</span>
-                        <strong>{formatDate(selectedBounty?.deadline)}</strong>
+                        <strong>{formatUtcDate(selectedBounty?.deadline)}</strong>
                       </div>
                       <div>
                         <span>Payout rule</span>
@@ -434,29 +574,54 @@ export default function ReviewsPage() {
                 )}
               </section>
 
-              <div className={styles.contentSection}>
-                <div className={styles.contentBlock} style={{ display: "flex", gap: 0 }}>
-                  <div style={{ flex: 1 }}>
-                    <div className={styles.contentLabel}>Submitted</div>
-                    <div className={styles.contentValue}>{formatDateTime(selectedItem.submitted_at)}</div>
+              {isMultiWinnerBounty && posterPrizeSlots.length > 0 && (
+                <div className={styles.allocationSection}>
+                  <div className={styles.allocationSectionTitle}>
+                    <span>Recommended Prize Placement</span>
+                    <span className={styles.modalMetaPill}>{getPayoutTypeLabel(selectedBounty?.payout_type)}</span>
                   </div>
-                  <div style={{ flex: 1, borderLeft: "1px solid var(--line)", paddingLeft: 16 }}>
-                    <div className={styles.contentLabel}>Competing submissions</div>
-                    <div className={styles.contentValue}>
-                      {getBountySubmissionCount(selectedBounty)} total
-                      <span style={{ marginLeft: 8, color: "var(--status-success-text)" }}>
-                        · {getBountyApprovedCount(selectedBounty)} recommended
-                      </span>
-                    </div>
+                  <p className={styles.allocationSectionDesc}>
+                    Choose which prize placement you recommend for this submission. The platform admin will see your ranking during final review.
+                  </p>
+                  <div className={styles.positionGrid}>
+                    {posterPrizeSlots.map((slot) => {
+                      const isSelected = recommendedRank === slot.rank;
+                      const isDisabled = !slot.isAvailable && !isSelected;
+
+                      return (
+                        <button
+                          key={slot.rank}
+                          type="button"
+                          className={styles.positionCard}
+                          data-selected={isSelected}
+                          data-disabled={isDisabled}
+                          disabled={isDisabled}
+                          aria-pressed={isSelected}
+                          onClick={() => {
+                            if (slot.isAvailable || isSelected) {
+                              setRecommendedRank(slot.rank);
+                            }
+                          }}
+                        >
+                          <div className={styles.positionCardHeader}>
+                            <span className={styles.positionCardRank}>{slot.label}</span>
+                            {slot.isAvailable ? (
+                              <span className={styles.positionBadgeAvailable}>Available</span>
+                            ) : (
+                              <span className={styles.positionBadgeAssigned}>
+                                {slot.assignedHandle}
+                              </span>
+                            )}
+                          </div>
+                          <div className={styles.positionCardAmount}>
+                            {slot.amount_ada.toLocaleString(undefined, { maximumFractionDigits: 6 })} ADA
+                          </div>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
-                <div className={styles.contentBlock}>
-                  <div className={styles.contentLabel}>Contributor note</div>
-                  <div className={styles.contentValue}>
-                    <ContentWithLinks content={selectedItem.content} linkClassName={styles.contentLink} />
-                  </div>
-                </div>
-              </div>
+              )}
 
               <div className={styles.adminNoteSection}>
                 <label className={styles.contentLabel} htmlFor="poster-review-note">
@@ -488,7 +653,13 @@ export default function ReviewsPage() {
                 {actionId === selectedItem.id ? <div className={styles.spinner} /> : "Request Changes"}
               </button>
               <button type="button" className={styles.approveBtn} disabled={actionId === selectedItem.id} onClick={() => void runReviewAction("recommended_approval", "Submission recommended for admin approval.")}>
-                {actionId === selectedItem.id ? <div className={styles.spinner} /> : "Recommend Approval"}
+                {actionId === selectedItem.id ? (
+                  <div className={styles.spinner} />
+                ) : isMultiWinnerBounty && recommendedRank != null ? (
+                  `Recommend ${getRankMedal(recommendedRank)} ${getRankPlacementLabel(recommendedRank)}`
+                ) : (
+                  "Recommend Approval"
+                )}
               </button>
             </div>
           </div>

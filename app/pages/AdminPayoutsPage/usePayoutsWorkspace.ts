@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useToast } from "@/components/toast/ToastProvider";
 import { authFetch } from "@/lib/api";
 import { releaseBountyPayout } from "@/lib/cardano/transactions/bountyEscrow";
@@ -15,6 +15,42 @@ import type {
   DashboardResponse,
 } from "./types";
 import { rewardToLovelace } from "./types";
+import { mergeLoadedAllocations } from "./payoutState";
+
+type PayoutAttemptRecord = {
+  status: "reserved" | "submitted";
+  txHash?: string;
+  payoutAddress?: string | null;
+};
+
+const PAYOUT_ATTEMPTS_STORAGE_KEY = "cb_admin_payout_attempts";
+
+function readPayoutAttemptsFromStorage(): Record<string, PayoutAttemptRecord> {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = window.localStorage.getItem(PAYOUT_ATTEMPTS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, PayoutAttemptRecord>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+function writePayoutAttemptsToStorage(attempts: Record<string, PayoutAttemptRecord>) {
+  if (typeof window === "undefined") return;
+  try {
+    if (Object.keys(attempts).length === 0) {
+      window.localStorage.removeItem(PAYOUT_ATTEMPTS_STORAGE_KEY);
+    } else {
+      window.localStorage.setItem(PAYOUT_ATTEMPTS_STORAGE_KEY, JSON.stringify(attempts));
+    }
+  } catch {
+    // Ignore storage quota or security errors; in-memory state remains active
+  }
+}
 
 export function usePayoutsWorkspace() {
   const toast = useToast();
@@ -28,6 +64,7 @@ export function usePayoutsWorkspace() {
   const [sortCol, setSortCol] = useState<"title" | "status">("status");
   const [sortDesc, setSortDesc] = useState(true);
   const [reviewingBountyId, setReviewingBountyId] = useState<string | null>(null);
+  const [reopeningBountyId, setReopeningBountyId] = useState<string | null>(null);
   const [allocationDrafts, setAllocationDrafts] = useState<Record<string, AllocationDraft>>({});
   const [allocatingSubmissionId, setAllocatingSubmissionId] = useState<string | null>(null);
   const [finalizingBountyId, setFinalizingBountyId] = useState<string | null>(null);
@@ -45,6 +82,13 @@ export function usePayoutsWorkspace() {
   const [resolveError, setResolveError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isExecutingOnChain, setIsExecutingOnChain] = useState(false);
+  const [executionStep, setExecutionStep] = useState("");
+  const [payoutAttempts, setPayoutAttempts] = useState<Record<string, PayoutAttemptRecord>>(
+    () => readPayoutAttemptsFromStorage(),
+  );
+  const [refreshErrorBountyId, setRefreshErrorBountyId] = useState<string | null>(null);
+  const resolveTokenRef = useRef(0);
+  const expandAttemptRef = useRef<Record<string, number>>({});
 
   // Bounty expand/collapse
   const [expandedBountyIds, setExpandedBountyIds] = useState<Set<string>>(new Set());
@@ -69,7 +113,10 @@ export function usePayoutsWorkspace() {
     const res = await authFetch(`/api/admin/allocations?bounty_id=${bountyId}`, {
       headers: { Accept: "application/json" },
     });
-    if (!res.ok) return [];
+    if (!res.ok) {
+      const payload = await res.json().catch(() => ({}));
+      throw new Error(payload.error || "Unable to load allocations.");
+    }
     return (await res.json()) as Allocation[];
   }, []);
 
@@ -77,19 +124,26 @@ export function usePayoutsWorkspace() {
     async (bounty: Bounty) => {
       const next = new Set(expandedBountyIds);
       if (next.has(bounty.id)) {
+        expandAttemptRef.current[bounty.id] = (expandAttemptRef.current[bounty.id] ?? 0) + 1;
         next.delete(bounty.id);
         setExpandedBountyIds(next);
         return;
       }
+      const attempt = (expandAttemptRef.current[bounty.id] ?? 0) + 1;
+      expandAttemptRef.current[bounty.id] = attempt;
       next.add(bounty.id);
       setExpandedBountyIds(next);
-      // Load allocations if not yet loaded
-      if (!bounty.allocations) {
+      // Reload allocations on expand so collapsed/re-expanded rows stay fresh
+      try {
         const allocs = await loadAllocations(bounty.id);
+        if (expandAttemptRef.current[bounty.id] !== attempt) return;
+        setRefreshErrorBountyId((prev) => (prev === bounty.id ? null : prev));
         setData((prev) => {
           if (!prev) return prev;
           const updateBountyList = (list: Bounty[] | undefined) => (list ?? []).map((b) =>
-            b.id === bounty.id ? { ...b, allocations: allocs } : b,
+            b.id === bounty.id
+              ? { ...b, allocations: mergeLoadedAllocations(b.allocations, allocs) }
+              : b,
           );
           return {
             ...prev,
@@ -100,9 +154,19 @@ export function usePayoutsWorkspace() {
             },
           };
         });
+      } catch (err) {
+        if (expandAttemptRef.current[bounty.id] !== attempt) return;
+        if (!bounty.allocations) {
+          setExpandedBountyIds((prev) => {
+            const reverted = new Set(prev);
+            reverted.delete(bounty.id);
+            return reverted;
+          });
+        }
+        toast.error("Load failed", err instanceof Error ? err.message : "Unable to load allocations.");
       }
     },
-    [expandedBountyIds, loadAllocations],
+    [expandedBountyIds, loadAllocations, toast],
   );
 
   useEffect(() => {
@@ -143,8 +207,15 @@ export function usePayoutsWorkspace() {
     if (filter === "partially_paid")   list = list.filter((b) => b.status === "partially_paid");
     if (filter === "completed")        list = list.filter((b) => b.status === "completed");
 
+    list.sort((a, b) => {
+      const cmp = sortCol === "title"
+        ? a.title.localeCompare(b.title)
+        : a.status.localeCompare(b.status);
+      return sortDesc ? -cmp : cmp;
+    });
+
     return list;
-  }, [data, search, filter]);
+  }, [data, search, filter, sortCol, sortDesc]);
 
   const handleSort = (col: typeof sortCol) => {
     if (sortCol === col) {
@@ -192,6 +263,38 @@ export function usePayoutsWorkspace() {
     }
   };
 
+  const reopenBounty = async (bounty: Bounty) => {
+    setReopeningBountyId(bounty.id);
+    try {
+      const res = await authFetch(`/api/admin/bounties/${bounty.id}/reopen`, {
+        method: "POST",
+        headers: { Accept: "application/json" },
+      });
+      const payload = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(payload.error || "Unable to reopen bounty.");
+
+      toast.success("Bounty reopened", "The bounty is open to new submissions again.");
+      setData((prev) => {
+        if (!prev) return prev;
+        const updateBountyList = (list: Bounty[] | undefined) =>
+          (list ?? []).map((item) => item.id === bounty.id ? { ...item, status: "open" } : item);
+
+        return {
+          ...prev,
+          queues: {
+            ...prev.queues,
+            bounties: updateBountyList(prev.queues.bounties),
+            in_review_bounties: (prev.queues.in_review_bounties ?? []).filter((item) => item.id !== bounty.id),
+          },
+        };
+      });
+    } catch (err) {
+      toast.error("Action failed", err instanceof Error ? err.message : "Unable to reopen bounty.");
+    } finally {
+      setReopeningBountyId(null);
+    }
+  };
+
   const updateBountyAllocations = (bountyId: string, allocations: Allocation[], status?: string, winnersFinalized?: boolean) => {
     setData((prev) => {
       if (!prev) return prev;
@@ -222,11 +325,18 @@ export function usePayoutsWorkspace() {
     const activeAllocations = (bounty.allocations ?? []).filter((allocation) => allocation.status !== "cancelled");
     const usedRanks = new Set(activeAllocations.map((allocation) => allocation.rank).filter((rank): rank is number => Boolean(rank)));
     const sortedPrizes = [...(bounty.prize_structure ?? [])].sort((a, b) => a.rank - b.rank);
-    const nextPrize = sortedPrizes.find((prize) => !usedRanks.has(prize.rank)) ?? sortedPrizes[unallocatedIndex];
+    const freePrizes = sortedPrizes.filter((prize) => !usedRanks.has(prize.rank));
+    const nextPrize = freePrizes[unallocatedIndex] ?? null;
     const maxWinners = Math.max(1, Number(bounty.max_winners || 1));
     const rewardLovelace = rewardToLovelace(bounty.reward_amount);
 
-    if (bounty.payout_type === "manual_split" && nextPrize) {
+    if (bounty.payout_type === "manual_split") {
+      if (!nextPrize) {
+        return {
+          amountLovelace: 0,
+          rank: null,
+        };
+      }
       return {
         amountLovelace: nextPrize.amount_lovelace,
         rank: nextPrize.rank,
@@ -236,9 +346,17 @@ export function usePayoutsWorkspace() {
     if (bounty.payout_type === "equal_split") {
       const base = Math.floor(rewardLovelace / maxWinners);
       const remainder = rewardLovelace % maxWinners;
+      const freeRanks = Array.from({ length: maxWinners }, (_, i) => i + 1).filter((r) => !usedRanks.has(r));
+      const targetRank = freeRanks[unallocatedIndex] ?? null;
+      if (!targetRank) {
+        return {
+          amountLovelace: 0,
+          rank: null,
+        };
+      }
       return {
-        amountLovelace: unallocatedIndex === 0 ? base + remainder : base,
-        rank: unallocatedIndex + 1,
+        amountLovelace: targetRank === 1 ? base + remainder : base,
+        rank: targetRank,
       };
     }
 
@@ -250,6 +368,36 @@ export function usePayoutsWorkspace() {
 
   const getDraftKey = (bountyId: string, submissionId: string) => `${bountyId}:${submissionId}`;
 
+  const validateAllocationInput = (amountLovelace: number, rank: number | null) => {
+    if (!Number.isInteger(amountLovelace) || amountLovelace <= 0) {
+      toast.error("Invalid amount", "Enter a positive ADA amount for this allocation.");
+      return false;
+    }
+
+    if (rank !== null && (!Number.isInteger(rank) || rank < 1)) {
+      toast.error("Invalid rank", "Rank must be a positive whole number.");
+      return false;
+    }
+
+    return true;
+  };
+
+  const refreshBountyAllocationsOnly = async (bountyId: string, status?: string, winnersFinalized?: boolean) => {
+    try {
+      const allocations = await loadAllocations(bountyId);
+      setRefreshErrorBountyId((prev) => (prev === bountyId ? null : prev));
+      updateBountyAllocations(bountyId, allocations, status, winnersFinalized);
+      return true;
+    } catch {
+      setRefreshErrorBountyId(bountyId);
+      toast.error(
+        "Saved, but refresh failed",
+        "Your change was saved on the server, but refreshing the allocation list failed. Retry refreshing allocations.",
+      );
+      return false;
+    }
+  };
+
   const createAllocation = async (
     bounty: Bounty,
     submission: BountySubmission,
@@ -258,18 +406,22 @@ export function usePayoutsWorkspace() {
     const draft = allocationDrafts[getDraftKey(bounty.id, submission.id)] ?? {};
     const amountAda = draft.amountAda?.trim() || String(defaults.amountLovelace / LOVELACE_PER_ADA);
     const amountLovelace = rewardToLovelace(amountAda);
-    const rankText = draft.rank?.trim();
-    const rank = rankText ? Number(rankText) : defaults.rank;
+    const isMultiWinner = bounty.payout_type === "manual_split" || bounty.payout_type === "equal_split";
 
-    if (!Number.isInteger(amountLovelace) || amountLovelace <= 0) {
-      toast.error("Invalid amount", "Enter a positive ADA amount for this allocation.");
+    let rank: number | null;
+    if (draft.rank === undefined) {
+      rank = defaults.rank;
+    } else {
+      const trimmedRank = draft.rank.trim();
+      rank = trimmedRank ? Number(trimmedRank) : null;
+    }
+
+    if (isMultiWinner && (rank === null || !Number.isInteger(rank) || rank < 1)) {
+      toast.error("Rank required", "Select an available prize rank before creating this allocation.");
       return;
     }
 
-    if (rank !== null && (!Number.isInteger(rank) || rank < 1)) {
-      toast.error("Invalid rank", "Rank must be a positive whole number.");
-      return;
-    }
+    if (!validateAllocationInput(amountLovelace, rank)) return;
 
     setAllocatingSubmissionId(submission.id);
     try {
@@ -286,9 +438,22 @@ export function usePayoutsWorkspace() {
       const payload = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(payload.error || "Unable to create allocation.");
 
-      const allocations = await loadAllocations(bounty.id);
-      updateBountyAllocations(bounty.id, allocations);
+      const createdAlloc: Allocation = payload.allocation ?? {
+        id: payload.allocation_id ?? payload.id ?? `temp-${submission.id}`,
+        bounty_id: bounty.id,
+        submission_id: submission.id,
+        contributor_id: submission.contributor_id ?? "",
+        amount_lovelace: amountLovelace,
+        rank,
+        status: "pending",
+      };
+      updateBountyAllocations(bounty.id, [
+        ...(bounty.allocations ?? []).filter((a) => a.id !== createdAlloc.id),
+        createdAlloc,
+      ]);
       toast.success("Allocation created", "The approved submission is now queued for payout allocation.");
+
+      await refreshBountyAllocationsOnly(bounty.id);
     } catch (err) {
       toast.error("Action failed", err instanceof Error ? err.message : "Unable to create allocation.");
     } finally {
@@ -306,9 +471,10 @@ export function usePayoutsWorkspace() {
       const payload = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(payload.error || "Unable to finalize winners.");
 
-      const allocations = await loadAllocations(bounty.id);
-      updateBountyAllocations(bounty.id, allocations, "payout_pending", true);
+      updateBountyAllocations(bounty.id, bounty.allocations ?? [], "payout_pending", true);
       toast.success("Winners finalized", "This bounty is now ready for payout.");
+
+      await refreshBountyAllocationsOnly(bounty.id, "payout_pending", true);
     } catch (err) {
       toast.error("Action failed", err instanceof Error ? err.message : "Unable to finalize winners.");
     } finally {
@@ -325,9 +491,14 @@ export function usePayoutsWorkspace() {
       });
       const payload = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(payload.error || "Unable to cancel allocation.");
-      const allocations = await loadAllocations(bounty.id);
-      updateBountyAllocations(bounty.id, allocations);
+
+      updateBountyAllocations(
+        bounty.id,
+        (bounty.allocations ?? []).filter((a) => a.id !== alloc.id),
+      );
       toast.success("Allocation cancelled", "The allocation has been removed.");
+
+      await refreshBountyAllocationsOnly(bounty.id);
     } catch (err) {
       toast.error("Action failed", err instanceof Error ? err.message : "Unable to cancel allocation.");
     } finally {
@@ -341,10 +512,7 @@ export function usePayoutsWorkspace() {
     const amountLovelace = rewardToLovelace(amountAda);
     const rank = editDraft.rank?.trim() ? Number(editDraft.rank.trim()) : alloc.rank;
 
-    if (!Number.isInteger(amountLovelace) || amountLovelace <= 0) {
-      toast.error("Invalid amount", "Amount must be a positive number.");
-      return;
-    }
+    if (!validateAllocationInput(amountLovelace, rank ?? null)) return;
     try {
       const res = await authFetch(`/api/admin/allocations/${alloc.id}`, {
         method: "PATCH",
@@ -353,11 +521,18 @@ export function usePayoutsWorkspace() {
       });
       const payload = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(payload.error || "Unable to update allocation.");
-      const allocations = await loadAllocations(bounty.id);
-      updateBountyAllocations(bounty.id, allocations);
+
+      updateBountyAllocations(
+        bounty.id,
+        (bounty.allocations ?? []).map((a) =>
+          a.id === alloc.id ? { ...a, amount_lovelace: amountLovelace, rank } : a,
+        ),
+      );
       setEditingAllocationId(null);
       setEditDraft({});
       toast.success("Allocation updated", "The allocation has been saved.");
+
+      await refreshBountyAllocationsOnly(bounty.id);
     } catch (err) {
       toast.error("Action failed", err instanceof Error ? err.message : "Unable to update allocation.");
     }
@@ -365,29 +540,39 @@ export function usePayoutsWorkspace() {
 
   // ── Release payment handlers ──────────────────────────────
   const openReleaseModal = (alloc: Allocation, bounty: Bounty) => {
+    const requestToken = ++resolveTokenRef.current;
+    const existingAttempt = payoutAttempts[alloc.id];
+    const initialAddress = alloc.payout_address || existingAttempt?.payoutAddress || null;
     setSelectedAlloc(alloc);
     setSelectedBounty(bounty);
-    setTxHash("");
-    setResolvedAddress(null);
-    setResolvedSource(null);
+    setTxHash(existingAttempt?.txHash ?? "");
+    setResolvedAddress(initialAddress);
+    setResolvedSource(alloc.payout_address ? "reserved" : null);
     setResolveError(null);
+
+    if (alloc.payout_address) {
+      return;
+    }
     
     const stake = alloc.users?.stake_address;
     if (stake) {
       setResolvingAddress(true);
-      authFetch(`/api/users/resolve-address?stake=${stake}`)
+      authFetch(`/api/users/resolve-address?stake=${encodeURIComponent(stake)}`)
         .then(async (res) => {
           const payload = await res.json().catch(() => ({}));
           if (!res.ok) {
             throw new Error(payload.error || "Failed to resolve payment address");
           }
+          if (resolveTokenRef.current !== requestToken) return;
           setResolvedAddress(payload.payment_address || null);
           setResolvedSource(payload.source || "blockfrost");
         })
         .catch((err) => {
+          if (resolveTokenRef.current !== requestToken) return;
           setResolveError(err instanceof Error ? err.message : "Unable to resolve payment address.");
         })
         .finally(() => {
+          if (resolveTokenRef.current !== requestToken) return;
           setResolvingAddress(false);
         });
     } else {
@@ -395,7 +580,8 @@ export function usePayoutsWorkspace() {
     }
   };
 
-  const closeModal = () => {
+  const resetModalState = () => {
+    resolveTokenRef.current += 1;
     setSelectedAlloc(null);
     setSelectedBounty(null);
     setTxHash("");
@@ -405,7 +591,12 @@ export function usePayoutsWorkspace() {
     setResolveError(null);
   };
 
-  useEscapeKey(closeModal, Boolean(selectedAlloc));
+  const closeModal = () => {
+    if (isExecutingOnChain || isSubmitting) return;
+    resetModalState();
+  };
+
+  useEscapeKey(closeModal, Boolean(selectedAlloc) && !isExecutingOnChain && !isSubmitting);
 
   // Optimistic update after successful payout
   const markAllocPaid = (allocId: string, hash: string, newBountyStatus?: string) => {
@@ -413,10 +604,14 @@ export function usePayoutsWorkspace() {
       if (!prev) return prev;
       const updateBountyList = (list: Bounty[] | undefined) =>
         (list ?? []).map((b) => {
-          const updatedAllocs = (b.allocations ?? []).map((a) =>
+          if (!b.allocations) return b;
+          const hasAlloc = b.allocations.some((a) => a.id === allocId);
+          if (hasAlloc) {
+            expandAttemptRef.current[b.id] = (expandAttemptRef.current[b.id] ?? 0) + 1;
+          }
+          const updatedAllocs = b.allocations.map((a) =>
             a.id === allocId ? { ...a, status: "paid" as AllocationStatus, transaction_hash: hash } : a,
           );
-          const hasAlloc = (b.allocations ?? []).some(a => a.id === allocId);
           const bountyStatus = (hasAlloc && newBountyStatus) ? newBountyStatus : b.status;
           return { ...b, allocations: updatedAllocs, status: bountyStatus };
         });
@@ -431,23 +626,64 @@ export function usePayoutsWorkspace() {
     });
   };
 
+  const savePayoutAttempt = (allocId: string, record: PayoutAttemptRecord) => {
+    setPayoutAttempts((prev) => {
+      const next = { ...prev, [allocId]: record };
+      writePayoutAttemptsToStorage(next);
+      return next;
+    });
+  };
+
+  const clearPayoutAttempt = (allocId: string) => {
+    setPayoutAttempts((prev) => {
+      if (!(allocId in prev)) return prev;
+      const next = { ...prev };
+      delete next[allocId];
+      writePayoutAttemptsToStorage(next);
+      return next;
+    });
+  };
+
+  const clearReservedAttempt = () => {
+    if (!selectedAlloc) return;
+    const existingAttempt = payoutAttempts[selectedAlloc.id];
+    if (!existingAttempt || existingAttempt.status !== "reserved" || existingAttempt.txHash) {
+      return;
+    }
+    const confirmed =
+      typeof window === "undefined" ||
+      window.confirm(
+        "Confirm that the wallet operation has stopped and no payout transaction was submitted before clearing this reservation.",
+      );
+    if (!confirmed) return;
+    clearPayoutAttempt(selectedAlloc.id);
+    toast.info("Reservation cleared", "You can now start a new payout attempt.");
+  };
+
   const recordManualPayout = async () => {
     if (!selectedAlloc) return;
     if (!txHash.trim()) {
       toast.error("Validation error", "Provide a 64-character transaction hash.");
       return;
     }
+    const effectiveAddress =
+      resolvedAddress || payoutAttempts[selectedAlloc.id]?.payoutAddress || undefined;
     setIsSubmitting(true);
     try {
       const res = await authFetch("/api/admin/release-payment", {
         method: "POST",
-        body: JSON.stringify({ allocation_id: selectedAlloc.id, transaction_hash: txHash.trim() }),
+        body: JSON.stringify({
+          allocation_id: selectedAlloc.id,
+          transaction_hash: txHash.trim(),
+          ...(effectiveAddress ? { payout_address: effectiveAddress } : {}),
+        }),
       });
       const payload = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(payload.error || "Action failed.");
+      clearPayoutAttempt(selectedAlloc.id);
       toast.success("Payout recorded", "Allocation marked as paid.");
       markAllocPaid(selectedAlloc.id, txHash.trim(), payload.bounty_status);
-      closeModal();
+      resetModalState();
     } catch (err) {
       toast.error("Action failed", err instanceof Error ? err.message : "Unable to record payout.");
     } finally {
@@ -457,6 +693,16 @@ export function usePayoutsWorkspace() {
 
   const executeOnChainPayout = async () => {
     if (!selectedAlloc || !selectedBounty) return;
+    const existingAttempt = payoutAttempts[selectedAlloc.id];
+    if (existingAttempt) {
+      toast.error(
+        "Payout attempt already active",
+        existingAttempt.txHash
+          ? "An on-chain payout was already submitted for this allocation. Use Record Manual Payout to finish recording."
+          : "A payout attempt was already reserved for this allocation. Confirm it did not send funds before retrying.",
+      );
+      return;
+    }
     if (!wallet || !address) {
       toast.error("Wallet required", "Connect a wallet to execute on-chain payouts.");
       return;
@@ -470,32 +716,106 @@ export function usePayoutsWorkspace() {
       toast.error("Data missing", "Bounty escrow transaction hash is missing.");
       return;
     }
+
     setIsExecutingOnChain(true);
+    let txSubmitted = false;
     try {
+      // Reserve and lock the recipient address on the server before broadcasting
+      const reserveRes = await authFetch("/api/admin/reserve-payout", {
+        method: "POST",
+        body: JSON.stringify({ allocation_id: selectedAlloc.id }),
+      });
+      const reservePayload = (await reserveRes.json().catch(() => ({}))) as {
+        payout_address?: string;
+        error?: string;
+      };
+      if (!reserveRes.ok || !reservePayload.payout_address) {
+        throw new Error(reservePayload.error || "Unable to reserve contributor payout address.");
+      }
+
+      const authoritativeAddress = reservePayload.payout_address;
+      setResolvedAddress(authoritativeAddress);
+
+      // Reserve allocation durably in browser storage before invoking wallet transaction
+      savePayoutAttempt(selectedAlloc.id, {
+        status: "reserved",
+        payoutAddress: authoritativeAddress,
+      });
+
       toast.info("Building transaction", "Preparing payout transaction...");
+      // Payouts are intentionally funded from the connected admin payout wallet
+      // (the poster-to-escrow UTxO is not consumed here).
       const newTxHash = await releaseBountyPayout({
         wallet,
-        recipientAddress,
+        recipientAddress: authoritativeAddress,
         lovelace: Number(selectedAlloc.amount_lovelace),
       });
-      toast.success("Transaction submitted", `Tx: ${shortId(newTxHash)}`);
-      const res = await authFetch("/api/admin/release-payment", {
-        method: "POST",
-        body: JSON.stringify({ allocation_id: selectedAlloc.id, transaction_hash: newTxHash }),
+      txSubmitted = true;
+      savePayoutAttempt(selectedAlloc.id, {
+        status: "submitted",
+        txHash: newTxHash,
+        payoutAddress: authoritativeAddress,
       });
-      const payload = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        toast.error("Warning", "On-chain tx submitted but backend recording failed. Record manually.");
-        setTxHash(newTxHash);
-      } else {
-        toast.success("Payout complete", "Allocation recorded as paid.");
-        markAllocPaid(selectedAlloc.id, newTxHash, payload.bounty_status);
-        closeModal();
+      setTxHash(newTxHash);
+      toast.success("Transaction submitted", `Tx: ${shortId(newTxHash)}`);
+
+      const maxAttempts = 10;
+      const retryDelayMs = 6000;
+      let recorded = false;
+      let lastErrorMsg = "";
+
+      for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+        setExecutionStep(
+          attempt === 1
+            ? "Verifying transaction on-chain..."
+            : `Waiting for Blockfrost confirmation... (${attempt}/${maxAttempts})`,
+        );
+        try {
+          const res = await authFetch("/api/admin/release-payment", {
+            method: "POST",
+            body: JSON.stringify({
+              allocation_id: selectedAlloc.id,
+              transaction_hash: newTxHash,
+            }),
+          });
+          const payload = await res.json().catch(() => ({}));
+          if (res.ok) {
+            clearPayoutAttempt(selectedAlloc.id);
+            toast.success("Payout complete", "Allocation recorded as paid.");
+            markAllocPaid(selectedAlloc.id, newTxHash, payload.bounty_status);
+            resetModalState();
+            recorded = true;
+            break;
+          }
+
+          lastErrorMsg = payload.error || "Backend recording failed.";
+          if (res.status !== 425) {
+            break;
+          }
+        } catch {
+          lastErrorMsg = "Network error while recording payout.";
+        }
+
+        if (attempt < maxAttempts) {
+          await new Promise((resolve) => window.setTimeout(resolve, retryDelayMs));
+        }
+      }
+
+      if (!recorded) {
+        toast.error(
+          "Confirmation still pending",
+          `${lastErrorMsg} Click 'Record Manual Payout' in a few seconds to finish recording.`,
+        );
       }
     } catch (err) {
+      if (!txSubmitted) {
+        // Wallet failed or user cancelled before sending funds; safe to release reservation
+        clearPayoutAttempt(selectedAlloc.id);
+      }
       toast.error("Execution failed", err instanceof Error ? err.message : "Could not execute on-chain payout.");
     } finally {
       setIsExecutingOnChain(false);
+      setExecutionStep("");
     }
   };
 
@@ -526,6 +846,8 @@ export function usePayoutsWorkspace() {
     // Actions & loading states
     reviewingBountyId,
     startReview,
+    reopeningBountyId,
+    reopenBounty,
     allocatingSubmissionId,
     createAllocation,
     finalizingBountyId,
@@ -544,6 +866,16 @@ export function usePayoutsWorkspace() {
     resolveError,
     isSubmitting,
     isExecutingOnChain,
+    executionStep,
+    hasUnrecordedOnChainHash: Boolean(selectedAlloc && payoutAttempts[selectedAlloc.id]?.txHash),
+    hasReservedAttempt: Boolean(
+      selectedAlloc &&
+        payoutAttempts[selectedAlloc.id]?.status === "reserved" &&
+        !payoutAttempts[selectedAlloc.id]?.txHash,
+    ),
+    clearReservedAttempt,
+    refreshErrorBountyId,
+    retryRefreshAllocations: refreshBountyAllocationsOnly,
     openReleaseModal,
     closeModal,
     recordManualPayout,

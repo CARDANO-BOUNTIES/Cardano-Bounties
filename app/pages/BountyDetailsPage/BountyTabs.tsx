@@ -4,7 +4,7 @@ import type { FormEvent } from "react";
 import Link from "next/link";
 import type { Bounty, Submission as BountySubmission } from "@/types/bounty";
 import { formatDate, normalizeStatus, shortId, isValidUrl } from "@/lib/formatters";
-import { getProjectName } from "@/lib/bountyHelpers";
+import { getContributorDisplayName, getProjectName } from "@/lib/bountyHelpers";
 import styles from "../BountyDetailsPage.module.css";
 import type { DetailTab } from "./types";
 
@@ -72,7 +72,7 @@ export function ContributionsTab({ submissions }: { submissions: BountySubmissio
             <div className={styles.contributorTableRow} role="row" key={submission.id}>
               <span role="cell">
                 <strong>
-                  {shortId(submission.contributor?.stake_address ?? submission.contributor_id) || "Unknown contributor"}
+                  {getContributorDisplayName(submission.contributor, submission.contributor_id)}
                 </strong>
                 <small>
                   {submission.contributor?.stake_address ?? submission.contributor_id ?? "Address unavailable"}
@@ -100,6 +100,7 @@ export function ContributionsTab({ submissions }: { submissions: BountySubmissio
 
 export function SubmitWorkTab({
   acceptsContributions,
+  isAdmin = false,
   connected,
   isAuthenticated,
   address,
@@ -115,6 +116,7 @@ export function SubmitWorkTab({
   handleContributionSubmit,
 }: {
   acceptsContributions: boolean;
+  isAdmin?: boolean;
   connected: boolean;
   isAuthenticated: boolean;
   address?: string | null;
@@ -147,6 +149,11 @@ export function SubmitWorkTab({
             <strong>No new contributions can be submitted.</strong>
             <span>You can still read the bounty details and track existing contribution statuses.</span>
           </div>
+        ) : isAdmin ? (
+          <div className={styles.reviewClosedPanel} role="status">
+            <strong>Admin accounts cannot submit contributions.</strong>
+            <span>Switch to a non-admin contributor wallet if you want to submit work to a bounty.</span>
+          </div>
         ) : null}
 
         {submissionSuccess ? (
@@ -161,7 +168,7 @@ export function SubmitWorkTab({
           </div>
         ) : null}
 
-        {acceptsContributions ? (
+        {acceptsContributions && !isAdmin ? (
           <form className={styles.submitForm} onSubmit={handleContributionSubmit}>
             <div className={styles.submitField}>
               <label htmlFor="contribution-link">Contribution link</label>

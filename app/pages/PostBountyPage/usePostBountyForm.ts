@@ -28,6 +28,48 @@ import {
   uploadProjectLogo,
 } from "./helpers";
 
+const PENDING_ESCROW_STORAGE_KEY = "cb_pending_escrow";
+const DRAFT_STORAGE_KEY = "cb_bounty_draft";
+
+export type PendingEscrowRecord = {
+  bountyId: string;
+  txHash: string;
+  title: string;
+};
+
+function readPendingEscrowsFromStorage(): PendingEscrowRecord[] {
+  try {
+    const raw = localStorage.getItem(PENDING_ESCROW_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      return parsed.filter(
+        (item): item is PendingEscrowRecord =>
+          Boolean(item && typeof item.bountyId === "string" && typeof item.txHash === "string"),
+      );
+    }
+    if (parsed && typeof parsed.bountyId === "string" && typeof parsed.txHash === "string") {
+      return [parsed as PendingEscrowRecord];
+    }
+    return [];
+  } catch {
+    return [];
+  }
+}
+
+function writePendingEscrowsToStorage(records: PendingEscrowRecord[]): boolean {
+  try {
+    if (records.length === 0) {
+      localStorage.removeItem(PENDING_ESCROW_STORAGE_KEY);
+    } else {
+      localStorage.setItem(PENDING_ESCROW_STORAGE_KEY, JSON.stringify(records));
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function usePostBountyForm() {
   const router = useRouter();
   const { wallet, connected, isAuthenticated, reauthenticate } = useAppWallet();
@@ -42,6 +84,8 @@ export function usePostBountyForm() {
   const [projectLogoName, setProjectLogoName] = useState("");
   const [showConfirmModal, setShowConfirmModal] = useState(false);
   const [isDraftSaved, setIsDraftSaved] = useState(false);
+  const [pendingEscrows, setPendingEscrows] = useState<PendingEscrowRecord[]>([]);
+  const pendingEscrow = pendingEscrows[0] ?? null;
   // Payout structure state
   const [payoutType, setPayoutType] = useState<PayoutType>(PAYOUT_TYPE.Single);
   const [maxWinners, setMaxWinners] = useState<number | string>(2);
@@ -51,24 +95,49 @@ export function usePostBountyForm() {
   ]);
 
   useEffect(() => {
-    const saved = localStorage.getItem("cb_bounty_draft");
+    const saved = localStorage.getItem(DRAFT_STORAGE_KEY);
     if (saved) {
       try {
         const parsed = JSON.parse(saved);
         setTimeout(() => {
-          setForm((current) => ({ ...current, ...parsed }));
+          if (parsed && typeof parsed === "object" && "form" in parsed) {
+            setForm((current) => ({ ...current, ...parsed.form }));
+            if (parsed.payoutType) setPayoutType(parsed.payoutType);
+            if (parsed.maxWinners !== undefined) setMaxWinners(parsed.maxWinners);
+            if (Array.isArray(parsed.prizeRows) && parsed.prizeRows.length > 0) {
+              setPrizeRows(parsed.prizeRows);
+            }
+          } else {
+            setForm((current) => ({ ...current, ...parsed }));
+          }
         }, 0);
       } catch (err) {
         console.error("Failed to parse saved draft", err);
       }
     }
+
+    const storedEscrows = readPendingEscrowsFromStorage();
+    if (storedEscrows.length > 0) {
+      setTimeout(() => {
+        setPendingEscrows(storedEscrows);
+      }, 0);
+    }
   }, []);
 
   useEffect(() => {
-    if (JSON.stringify(form) === JSON.stringify(initialForm)) return;
+    const isDefaultPayout =
+      payoutType === PAYOUT_TYPE.Single &&
+      maxWinners === 2 &&
+      prizeRows.length === 2 &&
+      prizeRows.every((r) => r.ada === "");
+
+    if (JSON.stringify(form) === JSON.stringify(initialForm) && isDefaultPayout) return;
 
     const timer = setTimeout(() => {
-      localStorage.setItem("cb_bounty_draft", JSON.stringify(form));
+      localStorage.setItem(
+        DRAFT_STORAGE_KEY,
+        JSON.stringify({ form, payoutType, maxWinners, prizeRows }),
+      );
       setIsDraftSaved(true);
 
       const statusTimer = setTimeout(() => {
@@ -78,7 +147,7 @@ export function usePostBountyForm() {
     }, 1000);
 
     return () => clearTimeout(timer);
-  }, [form]);
+  }, [form, payoutType, maxWinners, prizeRows]);
 
   const todayDateValue = useMemo(() => getTodayDateValue(), []);
   const displayType = getBountyType(form) || "Custom bounty";
@@ -132,6 +201,12 @@ export function usePostBountyForm() {
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (pendingEscrow) {
+      const message = "An escrow transaction is already submitted and awaiting verification. Retry recording it before starting a new bounty.";
+      setSubmitError(message);
+      toast.error("Escrow verification pending", message);
+      return;
+    }
     const nextErrors = validateForm(form);
     setErrors(nextErrors);
 
@@ -143,10 +218,9 @@ export function usePostBountyForm() {
       }
 
       if (payoutType === PAYOUT_TYPE.ManualSplit) {
-        const rewardAda = Number(form.reward_amount) || 0;
-        const prizeSum = prizeRows.reduce((s, r) => s + (Number(r.ada) || 0), 0);
-        const remaining = Math.round((rewardAda - prizeSum) * 1e6) / 1e6;
-        if (Math.abs(remaining) > 0.001) {
+        const rewardLovelace = Math.round((Number(form.reward_amount) || 0) * LOVELACE_PER_ADA);
+        const prizeSumLovelace = prizeRows.reduce((s, r) => s + Math.round((Number(r.ada) || 0) * LOVELACE_PER_ADA), 0);
+        if (rewardLovelace !== prizeSumLovelace) {
           toast.error("Invalid prize allocation", "Prizes must sum exactly to the reward pool before submitting.");
           return;
         }
@@ -176,6 +250,10 @@ export function usePostBountyForm() {
   }
 
   async function executeSubmit() {
+    if (pendingEscrow) {
+      setSubmitError("An unrecorded escrow transaction already exists. Use Retry Escrow Verification instead.");
+      return;
+    }
     if (!wallet || !ESCROW_ADDRESS) {
       setSubmitError("Wallet not connected or escrow address is missing.");
       return;
@@ -256,6 +334,23 @@ export function usePostBountyForm() {
       });
       escrowTxSubmitted = true;
 
+      const pendingRecord: PendingEscrowRecord = {
+        bountyId: data.id,
+        txHash,
+        title: payload.title,
+      };
+      setPendingEscrows((prev) => [...prev.filter((r) => r.bountyId !== data.id), pendingRecord]);
+      const storedOnDisk = writePendingEscrowsToStorage([
+        ...readPendingEscrowsFromStorage().filter((r) => r.bountyId !== data.id),
+        pendingRecord,
+      ]);
+      if (!storedOnDisk) {
+        toast.error(
+          "Local recovery data not saved",
+          "Browser storage could not save recovery details. Keep this tab open until escrow recording finishes.",
+        );
+      }
+
       setSubmitStep("Recording escrow transaction...");
       const escrowRecord = await recordEscrowWithRetry({
         bountyId: data.id,
@@ -266,11 +361,21 @@ export function usePostBountyForm() {
         },
       });
 
+      setPendingEscrows((prev) => prev.filter((r) => r.bountyId !== data.id));
+      writePendingEscrowsToStorage(
+        readPendingEscrowsFromStorage().filter((r) => r.bountyId !== data.id),
+      );
       setCreatedTitle(escrowRecord.title || escrowRecord.bounty?.title || data.title || payload.title);
       setForm(initialForm);
+      setPayoutType(PAYOUT_TYPE.Single);
+      setMaxWinners(2);
+      setPrizeRows([
+        { rank: 1, ada: "" },
+        { rank: 2, ada: "" },
+      ]);
       setProjectLogoFile(null);
       setProjectLogoName("");
-      localStorage.removeItem("cb_bounty_draft");
+      localStorage.removeItem(DRAFT_STORAGE_KEY);
 
       if (escrowRecord.verification_pending) {
         toast.success(
@@ -301,7 +406,7 @@ export function usePostBountyForm() {
       } else if (escrowTxSubmitted) {
         toast.error(
           "Escrow verification needs attention",
-          "The wallet transaction was submitted, but the app could not complete escrow recording. Contact support before retrying.",
+          "Your wallet transaction was submitted, but escrow recording did not complete. Click 'Retry Escrow Verification' — do not pay again.",
         );
       } else {
         toast.error("Bounty posting failed", message);
@@ -314,6 +419,86 @@ export function usePostBountyForm() {
     }
   }
 
+  async function retryEscrowVerification(targetRecord?: PendingEscrowRecord) {
+    const recordToVerify = targetRecord ?? pendingEscrow;
+    if (!recordToVerify || !ESCROW_ADDRESS) return;
+    setIsSubmitting(true);
+    setSubmitStep("Retrying escrow verification...");
+    setSubmitError("");
+
+    try {
+      if (!isAuthenticated) {
+        setSubmitStep("Requesting wallet signature...");
+        await reauthenticate();
+      }
+
+      const escrowRecord = await recordEscrowWithRetry({
+        bountyId: recordToVerify.bountyId,
+        txHash: recordToVerify.txHash,
+        escrowAddress: ESCROW_ADDRESS,
+        onRetry: (attempt) => {
+          setSubmitStep(`Waiting for Blockfrost indexing... retry ${attempt}/9`);
+        },
+      });
+
+      setPendingEscrows((prev) => prev.filter((r) => r.bountyId !== recordToVerify.bountyId));
+      writePendingEscrowsToStorage(
+        readPendingEscrowsFromStorage().filter((r) => r.bountyId !== recordToVerify.bountyId),
+      );
+      setCreatedTitle(escrowRecord.title || escrowRecord.bounty?.title || recordToVerify.title);
+      setForm(initialForm);
+      setPayoutType(PAYOUT_TYPE.Single);
+      setMaxWinners(2);
+      setPrizeRows([
+        { rank: 1, ada: "" },
+        { rank: 2, ada: "" },
+      ]);
+      setProjectLogoFile(null);
+      setProjectLogoName("");
+      localStorage.removeItem(DRAFT_STORAGE_KEY);
+
+      if (escrowRecord.verification_pending) {
+        toast.success(
+          "Escrow transaction submitted",
+          "Your transaction hash is saved. We will keep checking on-chain confirmation from your dashboard.",
+        );
+      } else {
+        toast.success("Bounty funded", "The bounty has been funded and is now awaiting admin review.");
+      }
+
+      router.push("/dashboard");
+    } catch (error) {
+      const message = getErrorMessage(error, "Unable to verify escrow transaction yet.");
+      toast.error("Escrow verification failed", message);
+      setSubmitError(message);
+    } finally {
+      setIsSubmitting(false);
+      setSubmitStep("");
+    }
+  }
+
+  function dismissPendingEscrow(bountyId?: string) {
+    const targetRecord =
+      (bountyId ? pendingEscrows.find((r) => r.bountyId === bountyId) : pendingEscrow) ?? null;
+    if (!targetRecord) return;
+
+    const confirmed =
+      typeof window === "undefined" ||
+      window.confirm(
+        `Warning: Your escrow transaction has not been recorded on the server yet.\n\n` +
+          `Bounty ID: ${targetRecord.bountyId}\n` +
+          `Tx Hash: ${targetRecord.txHash}\n\n` +
+          `Save this transaction hash or verify it from your Dashboard before dismissing. Dismissing removes the local recovery prompt.`,
+      );
+    if (!confirmed) return;
+
+    setPendingEscrows((prev) => prev.filter((r) => r.bountyId !== targetRecord.bountyId));
+    writePendingEscrowsToStorage(
+      readPendingEscrowsFromStorage().filter((r) => r.bountyId !== targetRecord.bountyId),
+    );
+    setSubmitError("");
+  }
+
   return {
     form,
     errors,
@@ -322,6 +507,9 @@ export function usePostBountyForm() {
     projectLogoFile,
     projectLogoName,
     isDraftSaved,
+    pendingEscrow,
+    retryEscrowVerification,
+    dismissPendingEscrow,
     payoutType,
     setPayoutType,
     maxWinners,

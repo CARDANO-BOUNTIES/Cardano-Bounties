@@ -24,6 +24,8 @@ import {
   getBountyPrizeSlots,
   getAvailablePrizeSlots,
   getPrizeSlotAmount,
+  getDeterministicHandle,
+  getContributorDisplayName,
 } from "@/lib/bountyHelpers";
 
 // ---------------------------------------------------------------------------
@@ -639,6 +641,36 @@ describe("getPrizeSlotAmount", () => {
     });
     expect(getPrizeSlotAmount(b, 1)).toEqual({ amountLovelace: 700000000, amountAda: 700 });
     expect(getPrizeSlotAmount(b, 2)).toEqual({ amountLovelace: 300000000, amountAda: 300 });
+  });
+});
+
+describe("getContributorDisplayName", () => {
+  it("returns trimmed display_name when the contributor updated their profile", () => {
+    expect(
+      getContributorDisplayName(
+        { display_name: "  Ada Lovelace  ", stake_address: "stake_test1abc" },
+        "user-1",
+      ),
+    ).toBe("Ada Lovelace");
+  });
+
+  it("returns a deterministic alias when display_name is blank or missing", () => {
+    const first = getContributorDisplayName(
+      { display_name: "   ", stake_address: "stake_test1urwxnumamvq668dt0fqhs0ikqtc2ej8s60j" },
+      "user-1",
+    );
+    const second = getContributorDisplayName(
+      { display_name: null, stake_address: "stake_test1urwxnumamvq668dt0fqhs0ikqtc2ej8s60j" },
+      "user-1",
+    );
+    expect(first).toBe(second);
+    expect(first.split(" ").length).toBe(2);
+    expect(first).not.toContain("stake_test");
+  });
+
+  it("falls back to Anonymous Builder when no seed is available", () => {
+    expect(getDeterministicHandle(null)).toBe("Anonymous Builder");
+    expect(getContributorDisplayName(null, null)).toBe("Anonymous Builder");
   });
 });
 

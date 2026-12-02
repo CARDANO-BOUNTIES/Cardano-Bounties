@@ -31,6 +31,11 @@ export type ReleaseBountyPayoutInput = {
   lovelace: string | number;
 };
 
+/**
+ * Sends a bounty payout directly from the connected admin payout wallet
+ * to the contributor's payment address. The original poster-to-escrow
+ * UTxO remains unspent by this helper and is reconciled separately.
+ */
 export async function releaseBountyPayout({
   wallet,
   recipientAddress,

@@ -2,6 +2,7 @@ import { verifyEscrowPayment } from "@/lib/blockfrost";
 import { adaToLovelace } from "@/lib/cardano/amounts";
 import { BOUNTY_STATUS } from "@/lib/bountyContract";
 import { supabaseAdmin } from "@/lib/supabase";
+import { notifyAdmins } from "@/lib/notifications";
 
 export type EscrowBountyRecord = {
   id: string;
@@ -75,6 +76,14 @@ export async function verifyAndFinalizeEscrow(bounty: EscrowBountyRecord): Promi
       retryable: false,
     };
   }
+
+  await notifyAdmins({
+    type: "bounty_awaiting_review",
+    title: "New Funded Bounty Ready for Review",
+    message: `"${data?.title || "A new bounty"}" has confirmed escrow funding and is awaiting admin review.`,
+    relatedId: bounty.id,
+    actionPath: "/dashboard",
+  });
 
   return { ok: true, data: data as Record<string, unknown> };
 }

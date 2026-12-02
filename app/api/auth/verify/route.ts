@@ -1,14 +1,42 @@
 import { supabaseAdmin } from "@/lib/supabase";
 import { NextRequest, NextResponse } from "next/server";
 import * as jwt from "jsonwebtoken";
-import { checkSignature } from "@meshsdk/core";
+import { checkSignature, deserializeAddress } from "@meshsdk/core";
 
 const JWT_SECRET = process.env.JWT_SECRET!;
+
+function validateCardanoPaymentAddress(rawAddress: unknown): { ok: true; address: string } | { ok: false; error: string } {
+  if (typeof rawAddress !== "string" || !rawAddress.trim()) {
+    return { ok: false, error: "payment_address must be a non-empty string" };
+  }
+
+  const trimmed = rawAddress.trim();
+  const configuredNetwork = (process.env.NEXT_PUBLIC_BLOCKFROST_NETWORK || "preprod").toLowerCase();
+  const isMainnet = configuredNetwork === "mainnet";
+  const expectedPrefix = isMainnet ? "addr1" : "addr_test1";
+
+  if (!trimmed.startsWith(expectedPrefix)) {
+    return {
+      ok: false,
+      error: `payment_address must be a ${isMainnet ? "mainnet (addr1...)" : "testnet/preprod (addr_test1...)"} address`,
+    };
+  }
+
+  try {
+    const decoded = deserializeAddress(trimmed);
+    if (!decoded.pubKeyHash && !decoded.scriptHash) {
+      return { ok: false, error: "payment_address must contain a payment credential" };
+    }
+    return { ok: true, address: trimmed };
+  } catch {
+    return { ok: false, error: "payment_address is not a valid Bech32 Cardano address" };
+  }
+}
 
 // POST /api/auth/verify
 export async function POST(req: NextRequest): Promise<NextResponse> {
   const body = await req.json();
-  const { address, signature } = body;
+  const { address, signature, payment_address } = body;
 
   if (!address || !signature) {
     return NextResponse.json(
@@ -41,11 +69,37 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     return NextResponse.json({ error: 'Invalid signature' }, { status: 401 })
   }
 
-  // Clear the nonce so it can't be reused
-  await supabaseAdmin
+  // Validate optional payment_address before updating user record
+  let verifiedPaymentAddress: string | null = null;
+  if (payment_address !== undefined && payment_address !== null && payment_address !== "") {
+    const addrCheck = validateCardanoPaymentAddress(payment_address);
+    if (!addrCheck.ok) {
+      return NextResponse.json({ error: addrCheck.error }, { status: 400 });
+    }
+    verifiedPaymentAddress = addrCheck.address;
+  }
+
+  // Clear the nonce so it can't be reused, and persist verified payment_address if provided
+  const { error: updateError } = await supabaseAdmin
     .from("users")
-    .update({ nonce: null, nonce_expires_at: null })
+    .update({
+      nonce: null,
+      nonce_expires_at: null,
+      ...(verifiedPaymentAddress
+        ? {
+            payment_address: verifiedPaymentAddress,
+            payment_address_verified_at: new Date().toISOString(),
+          }
+        : {}),
+    })
     .eq("stake_address", address);
+
+  if (updateError) {
+    return NextResponse.json(
+      { error: updateError.message || "Failed to update authentication state" },
+      { status: 500 },
+    );
+  }
 
   //   Issue a JWT valid for 7 days
   const token = jwt.sign(

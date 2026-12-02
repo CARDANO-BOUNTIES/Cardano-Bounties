@@ -113,9 +113,8 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     setSigningIn(true);
     setError("");
     try {
-      // 1. Get nonce — also send the payment address so the backend can store it
-      const nonceUrl = `/api/auth/nonce?address=${activeStakeAddress}`
-        + (activePaymentAddress ? `&payment_address=${encodeURIComponent(activePaymentAddress)}` : "");
+      // 1. Get nonce
+      const nonceUrl = `/api/auth/nonce?address=${encodeURIComponent(activeStakeAddress)}`;
       const nonceRes = await fetch(nonceUrl);
       if (!nonceRes.ok) {
         const nonceData = (await nonceRes.json().catch(() => null)) as { error?: string } | null;
@@ -127,11 +126,15 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
       // 2. Sign nonce using wallet (nonce first, then stake address)
       const signature = await activeWallet.signData(nonce, activeStakeAddress);
 
-      // 3. Post to verify route
+      // 3. Post to verify route (send payment_address only after signature verification)
       const verifyRes = await fetch("/api/auth/verify", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ address: activeStakeAddress, signature }),
+        body: JSON.stringify({
+          address: activeStakeAddress,
+          signature,
+          ...(activePaymentAddress ? { payment_address: activePaymentAddress } : {}),
+        }),
       });
 
       const verifyData = await verifyRes.json();

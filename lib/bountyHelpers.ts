@@ -421,8 +421,12 @@ export function getAvailablePrizeSlots(
   const slots = getBountyPrizeSlots(bounty);
   const activeAllocs = (existingAllocations || []).filter((a) => a.status !== "cancelled");
 
+  const isSingleSlot = slots.length === 1 && slots[0]?.rank === 1;
+
   return slots.map((slot) => {
-    const alloc = activeAllocs.find((a) => a.rank === slot.rank);
+    const alloc = activeAllocs.find((a) =>
+      isSingleSlot ? a.rank === slot.rank || a.rank == null : a.rank === slot.rank,
+    );
     if (alloc) {
       const assignedName =
         alloc.users?.display_name ||
@@ -459,12 +463,105 @@ export function getPrizeSlotAmount(
       amountAda: matching.amount_ada,
     };
   }
-  // Fallback to full reward if rank 1 or single
-  const rewardAmount = Number(bounty?.reward_amount || 0);
-  const totalLovelace = Math.round(rewardAmount * LOVELACE_PER_ADA);
+  // Fallback only for single-winner rank 1
+  if (rank === 1 && (bounty?.payout_type === "single" || !bounty?.payout_type)) {
+    const rewardAmount = Number(bounty?.reward_amount || 0);
+    const totalLovelace = Math.round(rewardAmount * LOVELACE_PER_ADA);
+    return {
+      amountLovelace: totalLovelace,
+      amountAda: rewardAmount,
+    };
+  }
   return {
-    amountLovelace: totalLovelace,
-    amountAda: rewardAmount,
+    amountLovelace: 0,
+    amountAda: 0,
   };
+}
+
+// ---------------------------------------------------------------------------
+// Deterministic Contributor Alias & Display Name helpers
+// ---------------------------------------------------------------------------
+
+const ALIAS_ADJECTIVES = [
+  "Amber",
+  "Azure",
+  "Bold",
+  "Bright",
+  "Calm",
+  "Cobalt",
+  "Coral",
+  "Crisp",
+  "Emerald",
+  "Golden",
+  "Keen",
+  "Lunar",
+  "Noble",
+  "Rapid",
+  "Silver",
+  "Solar",
+  "Steady",
+  "Swift",
+  "Velvet",
+  "Vivid",
+] as const;
+
+const ALIAS_NOUNS = [
+  "Architect",
+  "Beacon",
+  "Builder",
+  "Cipher",
+  "Comet",
+  "Craft",
+  "Epoch",
+  "Falcon",
+  "Forge",
+  "Harbor",
+  "Horizon",
+  "Ledger",
+  "Marlowe",
+  "Meridian",
+  "Nexus",
+  "Ouroboros",
+  "Plutus",
+  "Summit",
+  "Validator",
+  "Voyager",
+] as const;
+
+function fnv1aHash(input: string): number {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < input.length; i += 1) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return hash >>> 0;
+}
+
+/**
+ * Generates a deterministic, human-friendly alias from a stable identifier
+ * (such as a stake address or user UUID) so contributors without a custom
+ * profile name keep a consistent identity across page loads.
+ */
+export function getDeterministicHandle(seed: string | null | undefined): string {
+  const normalized = seed?.trim();
+  if (!normalized) return "Anonymous Builder";
+  const hash = fnv1aHash(normalized);
+  const adj = ALIAS_ADJECTIVES[hash % ALIAS_ADJECTIVES.length];
+  const noun = ALIAS_NOUNS[Math.floor(hash / ALIAS_ADJECTIVES.length) % ALIAS_NOUNS.length];
+  return `${adj} ${noun}`;
+}
+
+/**
+ * Returns the contributor's profile display_name when set, otherwise a
+ * deterministic alias derived from their stake_address or contributor_id.
+ */
+export function getContributorDisplayName(
+  contributor: { display_name?: string | null; stake_address?: string | null; id?: string | null } | null | undefined,
+  fallbackId?: string | null,
+): string {
+  const customName = contributor?.display_name?.trim();
+  if (customName) return customName;
+  const seed = contributor?.stake_address ?? contributor?.id ?? fallbackId;
+  return getDeterministicHandle(seed);
 }
 

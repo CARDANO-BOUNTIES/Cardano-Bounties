@@ -13,8 +13,12 @@ async function getContributorProfile(contributorId: string) {
   return data || null;
 }
 
-function validateSubmissionContent(content: string): { ok: boolean; error?: string } {
-  const trimmed = content.trim()
+function validateSubmissionContent(content: unknown): { ok: boolean; error?: string } {
+  if (typeof content !== "string") {
+    return { ok: false, error: "content must be a string" };
+  }
+
+  const trimmed = content.trim();
 
   if (!trimmed) {
     return { ok: false, error: 'content is required' }
@@ -51,15 +55,23 @@ function validateSubmissionContent(content: string): { ok: boolean; error?: stri
 export async function POST(req: NextRequest) {
   const contributorId =
     req.headers.get("x-user-id") || req.headers.get("x-wallet-address");
+  const userRole = req.headers.get("x-user-role");
 
   if (!contributorId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
+  if (userRole === "admin") {
+    return NextResponse.json(
+      { error: "Admin accounts cannot submit contributions to bounties." },
+      { status: 403 },
+    );
+  }
+
   const body = await req.json();
   const { bounty_id, content } = body;
 
-  if (!bounty_id || !content) {
+  if (typeof bounty_id !== "string" || !bounty_id.trim() || typeof content !== "string" || !content.trim()) {
     return NextResponse.json(
       { error: "bounty_id and content are required" },
       { status: 400 },
@@ -110,6 +122,14 @@ export async function POST(req: NextRequest) {
       { error: 'You cannot submit to your own bounty' },
       { status: 400 }
     )
+  }
+
+  const contributorProfile = await getContributorProfile(contributorId);
+  if (contributorProfile?.role === "admin") {
+    return NextResponse.json(
+      { error: "Admin accounts cannot submit contributions to bounties." },
+      { status: 403 },
+    );
   }
 
   const { data, error } = await supabaseAdmin

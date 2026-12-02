@@ -79,36 +79,6 @@ export function BountyHero({
               </span>
             </div>
           )}
-
-          {/* Prize breakdown table for manual_split */}
-          {bounty.payout_type === "manual_split" && bounty.prize_structure && bounty.prize_structure.length > 0 && (
-            <div style={{ display: "grid", gap: 6 }}>
-              <span
-                style={{
-                  fontSize: 10,
-                  fontWeight: 700,
-                  textTransform: "uppercase",
-                  letterSpacing: "0.06em",
-                  color: "var(--muted)",
-                }}
-              >
-                Prize breakdown
-              </span>
-              {bounty.prize_structure.map((p) => {
-                const RANK_EMOJI: Record<number, string> = { 1: "🥇", 2: "🥈", 3: "🥉" };
-                const emoji = RANK_EMOJI[p.rank] ?? `#${p.rank}`;
-                const ada = (p.amount_lovelace / 1_000_000).toLocaleString("en-US", { maximumFractionDigits: 6 });
-                return (
-                  <div key={p.rank} style={{ display: "flex", justifyContent: "space-between", fontSize: 12 }}>
-                    <span>
-                      {emoji} {p.rank === 1 ? "1st" : p.rank === 2 ? "2nd" : p.rank === 3 ? "3rd" : `${p.rank}th`} place
-                    </span>
-                    <strong>{ada} ADA</strong>
-                  </div>
-                );
-              })}
-            </div>
-          )}
           <div>
             <span>Deadline</span>
             <strong>{formatDate(bounty.deadline)}</strong>
