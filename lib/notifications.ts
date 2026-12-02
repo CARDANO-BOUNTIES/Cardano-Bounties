@@ -16,7 +16,8 @@ export type NotificationType =
   | "bounty_expiring_soon"
   | "bounty_expired"
   | "bounty_auto_reviewed"
-  | "admin_message";
+  | "admin_message"
+  | "user_support_message";
 
 function resolveActionUrl(type: NotificationType, relatedId?: string, actionPath?: string): string {
   const baseUrl = getAppBaseUrl();

@@ -10,7 +10,8 @@ const ProtectedRoutes = [
     '/api/users',
     '/api/dashboard',
     '/api/upload',
-    '/api/notifications'
+    '/api/notifications',
+    '/api/support'
 ]
 
 // Routes that require admin role

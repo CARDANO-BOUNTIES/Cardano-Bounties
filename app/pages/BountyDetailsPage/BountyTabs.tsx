@@ -4,7 +4,7 @@ import type { FormEvent } from "react";
 import Link from "next/link";
 import type { Bounty, Submission as BountySubmission } from "@/types/bounty";
 import { formatDate, normalizeStatus, shortId, isValidUrl } from "@/lib/formatters";
-import { getProjectName } from "@/lib/bountyHelpers";
+import { getContributorDisplayName, getProjectName } from "@/lib/bountyHelpers";
 import styles from "../BountyDetailsPage.module.css";
 import type { DetailTab } from "./types";
 
@@ -72,7 +72,7 @@ export function ContributionsTab({ submissions }: { submissions: BountySubmissio
             <div className={styles.contributorTableRow} role="row" key={submission.id}>
               <span role="cell">
                 <strong>
-                  {shortId(submission.contributor?.stake_address ?? submission.contributor_id) || "Unknown contributor"}
+                  {getContributorDisplayName(submission.contributor, submission.contributor_id)}
                 </strong>
                 <small>
                   {submission.contributor?.stake_address ?? submission.contributor_id ?? "Address unavailable"}
