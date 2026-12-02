@@ -15,6 +15,7 @@ export function BountyDetailsPage({ bountyId }: { bountyId: string }) {
     address,
     connected,
     isAuthenticated,
+    isAdmin,
     bounty,
     isLoading,
     error,
@@ -178,6 +179,7 @@ export function BountyDetailsPage({ bountyId }: { bountyId: string }) {
                 {activeTab === "submit" && (
                   <SubmitWorkTab
                     acceptsContributions={acceptsContributions}
+                    isAdmin={isAdmin}
                     connected={connected}
                     isAuthenticated={isAuthenticated}
                     address={address}

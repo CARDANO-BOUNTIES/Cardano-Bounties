@@ -100,6 +100,7 @@ export function ContributionsTab({ submissions }: { submissions: BountySubmissio
 
 export function SubmitWorkTab({
   acceptsContributions,
+  isAdmin = false,
   connected,
   isAuthenticated,
   address,
@@ -115,6 +116,7 @@ export function SubmitWorkTab({
   handleContributionSubmit,
 }: {
   acceptsContributions: boolean;
+  isAdmin?: boolean;
   connected: boolean;
   isAuthenticated: boolean;
   address?: string | null;
@@ -147,6 +149,11 @@ export function SubmitWorkTab({
             <strong>No new contributions can be submitted.</strong>
             <span>You can still read the bounty details and track existing contribution statuses.</span>
           </div>
+        ) : isAdmin ? (
+          <div className={styles.reviewClosedPanel} role="status">
+            <strong>Admin accounts cannot submit contributions.</strong>
+            <span>Switch to a non-admin contributor wallet if you want to submit work to a bounty.</span>
+          </div>
         ) : null}
 
         {submissionSuccess ? (
@@ -161,7 +168,7 @@ export function SubmitWorkTab({
           </div>
         ) : null}
 
-        {acceptsContributions ? (
+        {acceptsContributions && !isAdmin ? (
           <form className={styles.submitForm} onSubmit={handleContributionSubmit}>
             <div className={styles.submitField}>
               <label htmlFor="contribution-link">Contribution link</label>

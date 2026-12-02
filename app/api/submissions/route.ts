@@ -55,9 +55,17 @@ function validateSubmissionContent(content: unknown): { ok: boolean; error?: str
 export async function POST(req: NextRequest) {
   const contributorId =
     req.headers.get("x-user-id") || req.headers.get("x-wallet-address");
+  const userRole = req.headers.get("x-user-role");
 
   if (!contributorId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
+  if (userRole === "admin") {
+    return NextResponse.json(
+      { error: "Admin accounts cannot submit contributions to bounties." },
+      { status: 403 },
+    );
   }
 
   const body = await req.json();
@@ -114,6 +122,14 @@ export async function POST(req: NextRequest) {
       { error: 'You cannot submit to your own bounty' },
       { status: 400 }
     )
+  }
+
+  const contributorProfile = await getContributorProfile(contributorId);
+  if (contributorProfile?.role === "admin") {
+    return NextResponse.json(
+      { error: "Admin accounts cannot submit contributions to bounties." },
+      { status: 403 },
+    );
   }
 
   const { data, error } = await supabaseAdmin

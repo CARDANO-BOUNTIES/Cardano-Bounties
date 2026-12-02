@@ -12,7 +12,7 @@ import type { DetailTab } from "./types";
 import { splitBrief } from "./types";
 
 export function useBountyDetails(bountyId: string) {
-  const { address, connected, isAuthenticated } = useAppWallet();
+  const { address, connected, isAuthenticated, role } = useAppWallet();
   const [bounty, setBounty] = useState<Bounty | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState("");
@@ -198,6 +198,7 @@ export function useBountyDetails(bountyId: string) {
     address,
     connected,
     isAuthenticated,
+    isAdmin: role === "admin",
     bounty,
     setBounty,
     isLoading,
