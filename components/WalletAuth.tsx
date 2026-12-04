@@ -17,6 +17,14 @@ export default function WalletAuth() {
         stakeAddress = cst.deserializeAddress(stakeAddress).toBech32();
       }
 
+      const usedAddresses = await wallet.getUsedAddresses();
+      const changeAddress = await wallet.getChangeAddress();
+      let paymentAddress = usedAddresses[0] || changeAddress || "";
+      if (paymentAddress && !paymentAddress.startsWith("addr")) {
+        const { cst } = await import("@meshsdk/core");
+        paymentAddress = cst.deserializeAddress(paymentAddress).toBech32();
+      }
+
       const nonceRes = await fetch(`/api/auth/nonce?address=${stakeAddress}`);
       const { nonce } = await nonceRes.json();
 
@@ -26,7 +34,11 @@ export default function WalletAuth() {
       const verifyRes = await fetch('/api/auth/verify', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ address: stakeAddress, signature }),
+        body: JSON.stringify({
+          address: stakeAddress,
+          signature,
+          ...(paymentAddress ? { payment_address: paymentAddress } : {}),
+        }),
       });
 
       const { token } = await verifyRes.json();

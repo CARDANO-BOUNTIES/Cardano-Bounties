@@ -176,7 +176,7 @@ function getNavGroups(metrics: Record<string, number>, role: string) {
 
 export function DashboardShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const { connected, disconnectWallet, isAuthenticated, reauthenticate, role, stakeAddress } = useAppWallet();
+  const { connected, disconnectWallet, isAuthenticated, paymentAddressVerified, reauthenticate, role, stakeAddress } = useAppWallet();
   const [counts, setCounts] = useState<DashboardCounts | null>(null);
   const [isLoadingCounts, setIsLoadingCounts] = useState(false);
 
@@ -353,6 +353,47 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
                 <h1>{meta.title}</h1>
                 <p>{meta.description}</p>
               </header>
+              {!paymentAddressVerified && (
+                <div
+                  role="status"
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 12,
+                    padding: "12px 16px",
+                    marginBottom: 18,
+                    borderRadius: 12,
+                    border: "1px solid rgba(217, 119, 6, 0.35)",
+                    background: "rgba(217, 119, 6, 0.08)",
+                    fontSize: 13,
+                  }}
+                >
+                  <span>
+                    Your payout address needs one-time signature verification so admins can release bounty payouts to your wallet.
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void reauthenticate().catch(() => {
+                        // Error state is surfaced via WalletProvider
+                      });
+                    }}
+                    style={{
+                      padding: "7px 14px",
+                      borderRadius: 8,
+                      border: "none",
+                      background: "var(--blue)",
+                      color: "#fff",
+                      fontWeight: 600,
+                      cursor: "pointer",
+                      whiteSpace: "nowrap",
+                    }}
+                  >
+                    Verify Payout Address
+                  </button>
+                </div>
+              )}
               {children}
             </>
           )}

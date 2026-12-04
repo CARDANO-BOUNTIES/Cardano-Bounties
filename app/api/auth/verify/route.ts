@@ -2,6 +2,7 @@ import { supabaseAdmin } from "@/lib/supabase";
 import { NextRequest, NextResponse } from "next/server";
 import * as jwt from "jsonwebtoken";
 import { checkSignature, deserializeAddress } from "@meshsdk/core";
+import { getCardanoNetwork } from "@/lib/blockfrost";
 
 const JWT_SECRET = process.env.JWT_SECRET!;
 
@@ -11,7 +12,7 @@ function validateCardanoPaymentAddress(rawAddress: unknown): { ok: true; address
   }
 
   const trimmed = rawAddress.trim();
-  const configuredNetwork = (process.env.NEXT_PUBLIC_BLOCKFROST_NETWORK || "preprod").toLowerCase();
+  const configuredNetwork = getCardanoNetwork();
   const isMainnet = configuredNetwork === "mainnet";
   const expectedPrefix = isMainnet ? "addr1" : "addr_test1";
 
@@ -47,7 +48,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   // Fetch the nonce we stored for this address
   const { data: user, error } = await supabaseAdmin
     .from("users")
-    .select("id, nonce, nonce_expires_at, role")
+    .select("id, nonce, nonce_expires_at, role, payment_address_verified_at")
     .eq("stake_address", address)
     .single();
 
@@ -101,12 +102,21 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     );
   }
 
+  const paymentAddressVerified = Boolean(
+    verifiedPaymentAddress || user.payment_address_verified_at,
+  );
+
   //   Issue a JWT valid for 7 days
   const token = jwt.sign(
-    { userId: user.id, address, role: user.role || "contributor" },
+    {
+      userId: user.id,
+      address,
+      role: user.role || "contributor",
+      paymentAddressVerified,
+    },
     JWT_SECRET,
     { expiresIn: "7d" },
   );
 
-  return NextResponse.json({ token });
+  return NextResponse.json({ token, paymentAddressVerified });
 }

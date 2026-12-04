@@ -44,3 +44,5 @@ next-env.d.ts
 # local docs & internal notes
 /docs
 walllet_auth.md
+implementation_plan.md
+PLANNED_DEPS.md

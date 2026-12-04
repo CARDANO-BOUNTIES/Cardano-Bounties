@@ -15,6 +15,7 @@ type WalletContextValue = {
   connecting: boolean;
   signingIn: boolean;
   isAuthenticated: boolean;
+  paymentAddressVerified: boolean;
   token: string | null;
   role: string | null;
   error: string;
@@ -72,6 +73,7 @@ type DecodedToken = {
   userId: string;
   address: string;
   role: string;
+  paymentAddressVerified?: boolean;
   exp: number;
 };
 
@@ -97,6 +99,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
   const [signingIn, setSigningIn] = useState(false);
   const [token, setToken] = useState<string | null>(null);
   const [role, setRole] = useState<string | null>(null);
+  const [paymentAddressVerified, setPaymentAddressVerified] = useState(false);
   const [error, setError] = useState("");
 
   const loadWallets = useCallback(async () => {
@@ -149,11 +152,15 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
 
       const decoded = decodeToken(jwtToken);
       setRole(decoded?.role || "contributor");
+      setPaymentAddressVerified(
+        Boolean(verifyData.paymentAddressVerified ?? decoded?.paymentAddressVerified ?? activePaymentAddress),
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Authentication signature failed.");
       window.localStorage.removeItem(STORAGE_TOKEN_KEY);
       setToken(null);
       setRole(null);
+      setPaymentAddressVerified(false);
       throw err;
     } finally {
       setSigningIn(false);
@@ -203,17 +210,29 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     setStakeAddress("");
     setToken(null);
     setRole(null);
+    setPaymentAddressVerified(false);
     setError("");
     window.localStorage.removeItem(STORAGE_WALLET_KEY);
     window.localStorage.removeItem(STORAGE_TOKEN_KEY);
   }, []);
 
   const reauthenticate = useCallback(async () => {
-    if (!wallet || !stakeAddress) {
+    if (!wallet) {
       throw new Error("No connected wallet found to authenticate.");
     }
-    await authenticateWallet(wallet, stakeAddress, address);
-  }, [wallet, stakeAddress, authenticateWallet]);
+    const freshStakeAddress = (await resolveStakeAddress(wallet)) || stakeAddress;
+    if (!freshStakeAddress) {
+      throw new Error("Unable to retrieve your wallet's stake key.");
+    }
+    const freshPaymentAddress = (await resolveWalletAddress(wallet)) || address;
+    if (freshStakeAddress !== stakeAddress) {
+      setStakeAddress(freshStakeAddress);
+    }
+    if (freshPaymentAddress && freshPaymentAddress !== address) {
+      setAddress(freshPaymentAddress);
+    }
+    await authenticateWallet(wallet, freshStakeAddress, freshPaymentAddress);
+  }, [wallet, stakeAddress, address, authenticateWallet]);
 
   useEffect(() => {
     let isMounted = true;
@@ -249,15 +268,22 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
         setAddress(restoredAddress);
         setStakeAddress(restoredStake);
 
-        if (storedToken && !isTokenExpired(storedToken)) {
+        const decoded = decodeToken(storedToken);
+        const matchesWallet =
+          Boolean(decoded?.address) &&
+          Boolean(restoredStake) &&
+          decoded?.address === restoredStake;
+
+        if (storedToken && !isTokenExpired(storedToken) && matchesWallet) {
           setToken(storedToken);
-          const decoded = decodeToken(storedToken);
           setRole(decoded?.role || "contributor");
+          setPaymentAddressVerified(Boolean(decoded?.paymentAddressVerified));
         } else {
-          // Token expired or missing, require user signature re-authentication
+          // Token expired, missing, or belongs to a different wallet account
           window.localStorage.removeItem(STORAGE_TOKEN_KEY);
           setToken(null);
           setRole(null);
+          setPaymentAddressVerified(false);
         }
       } catch {
         if (isMounted) {
@@ -293,6 +319,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
       connecting,
       signingIn,
       isAuthenticated,
+      paymentAddressVerified,
       token,
       role,
       error,
@@ -311,6 +338,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
       connecting,
       signingIn,
       isAuthenticated,
+      paymentAddressVerified,
       token,
       role,
       error,

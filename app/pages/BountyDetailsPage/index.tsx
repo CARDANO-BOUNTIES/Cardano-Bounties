@@ -15,6 +15,8 @@ export function BountyDetailsPage({ bountyId }: { bountyId: string }) {
     address,
     connected,
     isAuthenticated,
+    paymentAddressVerified,
+    reauthenticate,
     isAdmin,
     bounty,
     isLoading,
@@ -182,6 +184,8 @@ export function BountyDetailsPage({ bountyId }: { bountyId: string }) {
                     isAdmin={isAdmin}
                     connected={connected}
                     isAuthenticated={isAuthenticated}
+                    paymentAddressVerified={paymentAddressVerified}
+                    reauthenticate={reauthenticate}
                     address={address}
                     isSubmitting={isSubmitting}
                     submissionSuccess={submissionSuccess}

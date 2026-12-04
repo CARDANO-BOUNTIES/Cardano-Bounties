@@ -159,7 +159,7 @@ export function PosterOverviewPage() {
       if (payload.verification_pending || response.status === 202) {
         toast.info(
           "Escrow still pending",
-          payload.error || "Blockfrost has not confirmed the transaction yet. Retry again shortly.",
+          payload.error || "The Cardano network has not confirmed the transaction yet. Retry again shortly.",
         );
         return;
       }
@@ -460,7 +460,7 @@ export function PosterOverviewPage() {
                     <div className={queueStyles.contentLabel}>Escrow verification</div>
                     <div className={queueStyles.contentValue}>
                       {selectedItem.escrow_tx_hash
-                        ? "The wallet transaction is recorded, but escrow has not been confirmed by Blockfrost yet."
+                        ? "The wallet transaction is recorded, but escrow has not been confirmed on-chain yet."
                         : "No escrow transaction hash has been recorded for this bounty."}
                     </div>
                     <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginTop: 12 }}>

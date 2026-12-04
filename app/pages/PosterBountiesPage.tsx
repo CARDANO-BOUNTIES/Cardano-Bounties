@@ -164,7 +164,7 @@ export function PosterBountiesPage() {
       if (payload.verification_pending || response.status === 202) {
         toast.info(
           "Escrow still pending",
-          payload.error || "Blockfrost has not confirmed the transaction yet. Retry again shortly.",
+          payload.error || "The Cardano network has not confirmed the transaction yet. Retry again shortly.",
         );
         return;
       }

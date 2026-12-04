@@ -103,6 +103,8 @@ export function SubmitWorkTab({
   isAdmin = false,
   connected,
   isAuthenticated,
+  paymentAddressVerified = true,
+  reauthenticate,
   address,
   isSubmitting,
   submissionSuccess,
@@ -119,6 +121,8 @@ export function SubmitWorkTab({
   isAdmin?: boolean;
   connected: boolean;
   isAuthenticated: boolean;
+  paymentAddressVerified?: boolean;
+  reauthenticate?: () => Promise<void>;
   address?: string | null;
   isSubmitting: boolean;
   submissionSuccess: string;
@@ -170,6 +174,46 @@ export function SubmitWorkTab({
 
         {acceptsContributions && !isAdmin ? (
           <form className={styles.submitForm} onSubmit={handleContributionSubmit}>
+            {connected && isAuthenticated && !paymentAddressVerified && reauthenticate ? (
+              <div
+                role="status"
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 12,
+                  padding: "10px 14px",
+                  borderRadius: 10,
+                  border: "1px solid rgba(217, 119, 6, 0.35)",
+                  background: "rgba(217, 119, 6, 0.08)",
+                  fontSize: 13,
+                }}
+              >
+                <span>
+                  Verify your payout address once so admins can pay you if your submission wins.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void reauthenticate().catch(() => {
+                      // Error state is surfaced via WalletProvider
+                    });
+                  }}
+                  style={{
+                    padding: "6px 12px",
+                    borderRadius: 8,
+                    border: "none",
+                    background: "var(--blue)",
+                    color: "#fff",
+                    fontWeight: 600,
+                    cursor: "pointer",
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  Verify Payout Address
+                </button>
+              </div>
+            ) : null}
             <div className={styles.submitField}>
               <label htmlFor="contribution-link">Contribution link</label>
               <input
